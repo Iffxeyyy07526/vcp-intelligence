@@ -9,6 +9,19 @@ def _client():
     from supabase import create_client
     return create_client(url, key)
 
+def _dedupe_news_rows(news_rows: list[dict]) -> list[dict]:
+    """Deduplicate globally shared RSS URLs before a Postgres ON CONFLICT upsert."""
+    deduped = {}
+    for item in news_rows:
+        key = str(item.get("url") or "").strip()
+        if not key:
+            continue
+        previous = deduped.get(key)
+        if previous is None or len(item.get("summary") or "") > len(previous.get("summary") or ""):
+            deduped[key] = item
+    return list(deduped.values())
+
+
 def save_scan(rows: list[dict], scan_date: str, run_id: str, status: str, summary: dict, started_at: str | None = None):
     client = _client()
     if client is None: return {"saved":False,"reason":"Supabase credentials not configured"}
@@ -50,16 +63,7 @@ def save_scan(rows: list[dict], scan_date: str, run_id: str, status: str, summar
                   "url":article["url"],"published_at":article.get("published_at"),"summary":article.get("summary"),"source":article.get("source_feed")})
     if news_rows:
         # A shared RSS article may be discovered for several matched companies.
-        # Postgres rejects duplicate conflict keys inside a single upsert statement.
-        deduped = {}
-        for item in news_rows:
-            key = item["url"].strip()
-            if not key:
-                continue
-            previous = deduped.get(key)
-            if previous is None or len(item.get("summary") or "") > len(previous.get("summary") or ""):
-                deduped[key] = item
-        unique_news = list(deduped.values())
+        unique_news = _dedupe_news_rows(news_rows)
         for start in range(0, len(unique_news), 250):
             client.table("company_news").upsert(
                 unique_news[start:start + 250], on_conflict="url"
