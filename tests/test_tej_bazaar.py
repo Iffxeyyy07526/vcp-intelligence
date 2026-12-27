@@ -70,3 +70,21 @@ def test_snapshot_rejects_rows_with_wrong_explicit_date(tmp_path, monkeypatch):
         assert "outside requested date" in str(exc)
     else:
         raise AssertionError("Snapshot with a mismatched explicit date must be rejected")
+
+
+def test_download_many_patches_latest_session_from_date_less_snapshot(tmp_path, monkeypatch):
+    provider = TejBazaarProvider(cache_dir=str(tmp_path), request_spacing=0)
+    historical = _sample("NSE").iloc[[0]].copy()
+    historical["date"] = pd.to_datetime(["2026-12-23"])
+    monkeypatch.setattr(provider, "latest_trading_date", lambda: date(2026, 12, 24))
+    monkeypatch.setattr(provider, "_load_year", lambda exchange, year: historical)
+    raw_snapshot = pd.DataFrame({
+        "symbol": ["ABC"], "series": ["EQ"], "isin": ["INE000A01000"],
+        "open": [102.0], "high": [107.0], "low": [101.0],
+        "close": [106.0], "volume": [12000],
+    })
+    monkeypatch.setattr(provider, "_snapshot", lambda exchange, day: raw_snapshot.copy())
+    data = provider.download_many(["NSE:ABC"], start="2026-12-01")
+    assert "NSE:ABC" in data
+    assert data["NSE:ABC"].frame.index[-1].date().isoformat() == "2026-12-24"
+    assert data["NSE:ABC"].frame.iloc[-1]["Close"] == 106.0
