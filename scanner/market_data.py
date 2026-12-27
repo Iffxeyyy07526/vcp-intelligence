@@ -18,7 +18,7 @@ class MarketDataProvider:
         raise NotImplementedError
 
 class YahooFinanceProvider(MarketDataProvider):
-    def __init__(self, retries: int = 4, base_delay: float = 1.5):
+    def __init__(self, retries: int = 2, base_delay: float = 1.0):
         self.retries, self.base_delay = retries, base_delay
 
     def download_daily(self, ticker: str, period: str = "5y", start: str | None = None) -> MarketDataResult:
@@ -54,18 +54,21 @@ class YahooFinanceProvider(MarketDataProvider):
                     time.sleep(self.base_delay * (2 ** attempt) + random.uniform(0, .4))
         raise RuntimeError(f"Failed to download {ticker}: {last_error}")
 
-    def download_many(self, tickers: list[str], period: str = "5y", start: str | None = None, batch_size: int = 40) -> dict[str, MarketDataResult]:
+    def download_many(self, tickers: list[str], period: str = "5y", start: str | None = None, batch_size: int = 50) -> dict[str, MarketDataResult]:
         """Bulk download tickers in bounded batches; missing symbols are omitted for explicit per-symbol failure handling."""
         import yfinance as yf
         output={}; tickers=list(dict.fromkeys(t for t in tickers if t))
         for offset in range(0,len(tickers),batch_size):
             if offset: time.sleep(self.base_delay + random.uniform(0,0.5))
             batch=tickers[offset:offset+batch_size]; last_error=None
+            batch_number=offset//batch_size+1
+            total_batches=(len(tickers)+batch_size-1)//batch_size
+            print(f"Yahoo Finance batch {batch_number}/{total_batches}: requesting {len(batch)} tickers", flush=True)
             for attempt in range(self.retries):
                 try:
                     kwargs={"start":start} if start else {"period":period}
                     raw=yf.download(batch,**kwargs,interval="1d",auto_adjust=False,actions=True,
-                      progress=False,threads=False,timeout=45,group_by="ticker")
+                      progress=False,threads=False,timeout=25,group_by="ticker")
                     if raw is None or raw.empty: raise ValueError("Yahoo returned an empty bulk response")
                     for ticker in batch:
                         try:
@@ -84,9 +87,11 @@ class YahooFinanceProvider(MarketDataProvider):
                             part=part[(part.High>=part[["Open","Low","Close"]].max(axis=1))&(part.Low<=part[["Open","High","Close"]].min(axis=1))]
                             if not part.empty: output[ticker]=MarketDataResult(ticker,part,downloaded_at=pd.Timestamp.now(tz="UTC").isoformat())
                         except Exception: continue
+                    print(f"Yahoo Finance batch {batch_number}/{total_batches}: received {sum(1 for t in batch if t in output)}/{len(batch)} tickers", flush=True)
                     break
                 except Exception as exc:
                     last_error=exc
+                    print(f"Yahoo Finance batch {batch_number}/{total_batches} attempt {attempt+1} failed: {type(exc).__name__}", flush=True)
                     if attempt+1<self.retries: time.sleep(self.base_delay*(2**attempt)+random.uniform(0,.5))
             else:
                 # Leave all symbols in this batch absent; caller persists a clear failure for each.
