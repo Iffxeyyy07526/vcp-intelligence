@@ -1,3 +1,4 @@
+from scanner.persistence import _dedupe_news_rows
 from pathlib import Path
 from scanner.delivery import send_telegram_message, send_telegram_document
 from scanner.report import create_pdf
@@ -19,3 +20,17 @@ def test_pdf_generates_with_source_backed_research(tmp_path):
       "research":{"research_summary":"One reported development.","classification":"NEUTRAL","news":[{"title":"Test headline","url":"https://example.com/news","published_at":"2026-12-26"}]}}
     create_pdf(str(path),"2026-12-27",1,[row],[],nse=1,bse=0,status="COMPLETED")
     assert path.exists() and path.stat().st_size>1000
+
+def test_news_rows_deduplicate_urls_and_keep_richer_summary():
+    rows = [
+        {"url": "https://example.com/a", "symbol": "AAA", "summary": "short"},
+        {"url": "https://example.com/a", "symbol": "BBB", "summary": "a much longer summary"},
+        {"url": " ", "symbol": "CCC", "summary": "invalid"},
+        {"url": "https://example.com/b", "symbol": "DDD", "summary": ""},
+    ]
+    result = _dedupe_news_rows(rows)
+    assert [row["url"] for row in result] == [
+        "https://example.com/a", "https://example.com/b"
+    ]
+    assert result[0]["summary"] == "a much longer summary"
+    assert result[0]["symbol"] == "BBB"
