@@ -48,21 +48,23 @@ In your repository, open **Settings → Secrets and variables → Actions → Ne
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase service-role key |
 | `TELEGRAM_BOT_TOKEN` | BotFather token |
 | `TELEGRAM_CHAT_ID` | Destination group/channel chat ID |
-| `GEMINI_API_KEY` | Google AI Studio key (optional) |
+| `GEMINI_API_KEY` | Google AI Studio key (optional; headlines still work without it) |
 
-Then open **Settings → Secrets and variables → Actions → Variables** and add:
+Add these repository variables if you want to override the defaults:
 
-| Variable name | Value |
+| Variable | Default |
 |---|---|
-| `BSE_EQUITY_CSV_URL` | Direct URL to the current official BSE equity scrip-master CSV/ZIP |
 | `GEMINI_MODEL` | `gemini-2.5-flash` |
 | `MIN_UNIVERSE_SIZE` | `1000` |
 | `MIN_NSE_SYMBOLS` | `1000` |
 | `MIN_BSE_SYMBOLS` | `1000` |
+| `MIN_NSE_DATA_COVERAGE_PCT` | `90` |
+| `MIN_BSE_DATA_COVERAGE_PCT` | `90` |
+| `NEWS_RSS_URLS` | blank; optional comma-separated RSS feeds |
 
-The BSE file must be a current official equity scrip master. The importer expects `Scrip Code`, `Scrip Name`, and `Security Type Flag` by default. If the file uses different column names, add `BSE_CODE_COLUMN`, `BSE_NAME_COLUMN`, and `BSE_STATUS_COLUMN` with the exact headers.
+The active feature branch uses TejHQ's keyless NSE/BSE full-market snapshots and historical adjusted Parquet dataset. No BSE CSV URL is required by this provider. Its free API is rate-limited, and the provider paces requests. Do not add guessed API endpoints or expose credentials in the repository.
 
-**Do not guess a BSE download URL.** BSE documents the standardized master format and field names, but a stable public direct-download URL is not guaranteed. If you cannot obtain an official file URL, the NSE-only run will be marked incomplete and must not be represented as a complete NSE+BSE scan.
+**Important data limitation:** the recent snapshot rows are raw prices, while historical Parquet is adjusted. The current implementation bridges the recent period using the last historical cumulative adjustment factor. Corporate actions during the publication gap can still cause discontinuities. Treat this as a research prototype until that adjustment logic is validated and corrected against official corporate-action records.
 
 ## Step 5 — Deploy the dashboard on Vercel
 
@@ -94,14 +96,14 @@ The BSE file must be a current official equity scrip master. The importer expect
 5. Open the Vercel dashboard and confirm the scan appears.
 6. Verify that NSE and BSE symbol counts are credible and that scan status is `COMPLETED`, not `INCOMPLETE`.
 
-The scheduled workflow is configured for 09:30 Asia/Kolkata, Monday–Friday. GitHub may delay scheduled starts. The scanner uses the previous completed trading session and never treats the current incomplete daily candle as the official close.
+The scheduled workflow is configured for 09:30 Asia/Kolkata, Monday–Friday. GitHub Actions scheduling is best-effort and is not an exact-time SLA. GitHub may delay scheduled starts. The scanner uses the previous completed trading session and never treats the current incomplete daily candle as the official close.
 
 ## Production checks that cannot be skipped
 
 - **Original VCP equivalence:** compare all ten booleans and intermediate values with the original scanner for a known stock/date. See `docs/FORMULA_VALIDATION.md`.
 - **BSE coverage:** configure a verified official current BSE scrip master. No fabricated or guessed source is used.
 - **Holiday calendar:** update `data/market_holidays.csv` for the current exchange calendar. A stale file can cause false freshness failures or incorrect shortened-week handling.
-- **Yahoo Finance:** yfinance is an unofficial community library. Its own project states Yahoo Finance data is intended for personal use. Review Yahoo's terms before any commercial/customer-facing use; do not assume a free data source grants redistribution rights.
+- **TejHQ:** third-party EOD data is not guaranteed. The keyless API is rate-limited; recent raw snapshots are currently adjusted using a historical factor carry-forward and require corporate-action validation. Commercial redistribution requires separate permission.
 - **Research coverage:** free RSS is not a complete official exchange-filings feed. Missing disclosures must be treated as unknown, not as evidence that no event exists.
 - **Reliability:** complete at least ten consecutive market-session dry runs and investigate every incomplete status before using results operationally.
 
