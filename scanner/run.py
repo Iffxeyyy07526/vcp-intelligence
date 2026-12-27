@@ -101,11 +101,11 @@ def main():
                 news=fetch_company_news(record["company_name"],record["symbol"])
                 record["research"]=research_company(record["company_name"],record["symbol"],record["exchange"],news)
                 matches.append(record)
-            if len(results) % 100 == 0:
-                print(json.dumps({"stage":"screening_progress","processed":len(results),"total":len(universe),"vcp_matches":len(matches)}),flush=True)
         except Exception as exc:
             record=_failure(row,f"{type(exc).__name__}: {exc}"); results.append(record)
             errors.append(f"{ticker or row['symbol']}: {record['error']}")
+        if len(results) % 100 == 0 or len(results) == len(universe):
+            print(json.dumps({"stage":"screening_progress","processed":len(results),"total":len(universe),"vcp_matches":len(matches)}),flush=True)
     print(json.dumps({"stage":"symbol_screening_finished","processed":len(results),"history_ready":len(history_to_save),"matches":len(matches)}),flush=True)
     history_persistence={"saved":False}
     if history_to_save:
