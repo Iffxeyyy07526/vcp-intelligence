@@ -159,7 +159,7 @@ def save_market_history_batch(records: list[dict]):
     symbol_rows = [{
         "stock_id": stock_ids[(item["symbol"], item["exchange"])],
         "yahoo_ticker": item["yahoo_ticker"],
-        "mapping_source": "Yahoo Finance convention",
+        "mapping_source": item.get("provider", "TejHQ market data"),
     } for item in records]
     for start in range(0, len(symbol_rows), 500):
         client.table("stock_symbols").upsert(
@@ -176,7 +176,7 @@ def save_market_history_batch(records: list[dict]):
                 "open": float(row.Open), "high": float(row.High),
                 "low": float(row.Low), "close": float(row.Close),
                 "volume": int(row.Volume) if pd.notna(row.Volume) else None,
-                "provider": "yfinance",
+                "provider": item.get("provider", "tejhq-hybrid-eod"),
             })
         weekly = completed_weekly_from_daily(frame, item.get("holiday_dates"))
         for idx, row in weekly.iterrows():
