@@ -5,9 +5,9 @@ Automated Indian equity screening and research platform. Python owns all market-
 ## Current implementation status
 
 Implemented in this repository:
-- yfinance provider abstraction with retries, OHLCV validation and incremental history refresh.
-- NSE equity CSV importer and configurable BSE standardized scrip-master CSV/ZIP importer.
-- Supabase-backed daily OHLCV cache and completed weekly OHLCV persistence.
+- TejHQ hybrid NSE/BSE EOD provider: historical adjusted Parquet backfill plus exchange-wide keyless snapshots for the publication gap; requests are paced and retried within documented free-tier limits.
+- Exchange-qualified NSE/BSE symbol universe built from TejHQ full-market snapshots; Yahoo-style tickers are retained only as display/mapping identifiers.
+- Supabase daily and completed-weekly OHLCV persistence with bounded, idempotent batches and retry logging.
 - Completed daily-candle gate and holiday-aware Friday-week completion when the operator-maintained holiday file is populated.
 - Ten deterministic VCP predicates with independent unit tests.
 - Public RSS/Google News discovery and Gemini structured research with evidence URLs checked against retrieved source URLs.
@@ -33,7 +33,7 @@ GitHub Actions (09:30 Asia/Kolkata weekdays)
   -> authenticated Next.js dashboard on Vercel
 ```
 
-The scheduler is not a hard real-time system. GitHub Actions can delay scheduled jobs. It is configured with the Asia/Kolkata timezone at 09:30 on weekdays; actual start and completion timestamps are recorded in the execution manifest. The scanner excludes the scan-date daily candle and uses the last expected completed session.
+The scheduler is not a hard real-time system. GitHub Actions can delay scheduled jobs. It is configured with the Asia/Kolkata timezone at 09:30 on weekdays; actual start and completion timestamps are recorded in the execution manifest. The scanner excludes the scan-date daily candle and uses the last expected completed session. TejHQ keyless snapshot and Parquet coverage must be treated as provisional until corporate-action adjustment continuity and the complete exchange universe have been independently validated.
 
 ## Local setup
 
@@ -165,7 +165,7 @@ Tests cover each predicate independently, WMA weighting, weekly OHLCV resampling
 
 ## Disclosures
 
-Yahoo Finance through yfinance is an unofficial provider and coverage, accuracy, history and availability are not guaranteed. Free RSS is not comprehensive corporate research. This product is an informational screening tool, not investment advice or a buy/sell signal. Historical results do not establish future performance.
+TejHQ is a third-party EOD provider; coverage, accuracy, history and availability are not guaranteed. Its free endpoint is rate-limited, and its terms require separate permission for commercial redistribution. Free RSS is not comprehensive corporate research. This product is an informational screening tool, not investment advice or a buy/sell signal. Historical results do not establish future performance.
 
 ### Official exchange source references
 
