@@ -9,7 +9,7 @@ from scanner.market_data import YahooFinanceProvider, completed_daily_bars
 from scanner.vcp import evaluate_vcp, CONDITION_NAMES
 from scanner.report import create_pdf
 from scanner.delivery import send_telegram_document, send_telegram_message
-from scanner.persistence import save_scan, upload_report, delivery_previously_sent, log_delivery, load_market_history, save_market_history, log_agent_event, update_scan_status
+from scanner.persistence import save_scan, upload_report, delivery_previously_sent, log_delivery, save_market_history_batch, log_agent_event, update_scan_status
 from scanner.news import fetch_company_news, research_company
 from scanner.universe import refresh_universe
 
@@ -72,8 +72,12 @@ def main():
             print(f"Universe Builder agent log unavailable: {type(exc).__name__}: {exc}")
     results=[]; errors=list(bootstrap_errors); matches=[]; provider=YahooFinanceProvider()
     holiday_file=os.getenv("MARKET_HOLIDAYS_FILE","data/market_holidays.csv")
-    prepared={}; preflight_failures={}; to_download=[]; starts=[]
-    # Load persistent history first; only symbols missing the latest completed session are refreshed.
+    to_download=universe["yahoo_ticker"].astype(str).str.strip().tolist()
+    download_start=(datetime.fromisoformat(scan_date).date()-timedelta(days=900)).isoformat()
+    print(json.dumps({"stage":"market_data_download_started","tickers":len(to_download),"start":download_start}),flush=True)
+    bulk_data=provider.download_many(to_download,start=download_start,batch_size=50)
+    print(json.dumps({"stage":"market_data_download_finished","requested":len(to_download),"received":len(bulk_data),"missing":len(to_download)-len(bulk_data)}),flush=True)
+    history_to_save=[]
     for _,raw in universe.iterrows():
         row=raw.to_dict(); ticker=row["yahoo_ticker"].strip()
         try:
@@ -96,25 +100,17 @@ def main():
     for _,raw in universe.iterrows():
         row=raw.to_dict(); ticker=row["yahoo_ticker"].strip()
         try:
-            if ticker in preflight_failures: raise RuntimeError(preflight_failures[ticker])
-            item=prepared[ticker]; cache=item["cache"]; expected=item["expected"]
-            if item["current"]:
-                merged=cache; downloaded_at="cached-in-supabase"
-            else:
-                downloaded=bulk_data.get(ticker)
-                if downloaded is None: raise RuntimeError("Yahoo bulk download returned no valid OHLCV for this ticker")
-                merged=pd.concat([cache,downloaded.frame]).sort_index() if not cache.empty else downloaded.frame
-                merged=merged[~merged.index.duplicated(keep="last")]
-                downloaded_at=downloaded.downloaded_at
+            downloaded=bulk_data.get(ticker)
+            if downloaded is None: raise RuntimeError("Yahoo bulk download returned no valid OHLCV for this ticker")
+            merged=downloaded.frame
+            downloaded_at=downloaded.downloaded_at
             bars=completed_daily_bars(merged,as_of=datetime.fromisoformat(scan_date).date())
             if bars.empty: raise ValueError("No completed daily candles before scan date")
+            expected=_expected_previous_session(scan_date,row["exchange"],holiday_file)
             if bars.index[-1].date().isoformat()!=expected:
                 raise ValueError(f"Market data freshness failure: expected last session {expected}, received {bars.index[-1].date()}")
             exchange_holidays=_exchange_holidays(row["exchange"],holiday_file)
-            if not item["current"]:
-                daily_since=(cache.index[-1]-timedelta(days=14)).date().isoformat() if not cache.empty else None
-                cache_saved=save_market_history(row["symbol"],row["exchange"],row["company_name"],ticker,merged,exchange_holidays,daily_since)
-                if not cache_saved.get("saved"): raise RuntimeError(f"Historical cache persistence failed: {cache_saved.get('reason','unknown error')}")
+            history_to_save.append({"symbol":row["symbol"],"exchange":row["exchange"],"company_name":row["company_name"],"yahoo_ticker":ticker,"frame":merged,"holiday_dates":exchange_holidays})
             result=evaluate_vcp(bars,holiday_dates=exchange_holidays)
             if result.get("error"): errors.append(f"{ticker}: {result['error']}")
             record={"symbol":row["symbol"],"exchange":row["exchange"],"yahoo_ticker":ticker,"company_name":row["company_name"],**result,"provider":"yfinance","downloaded_at":downloaded_at}
@@ -126,6 +122,17 @@ def main():
         except Exception as exc:
             record=_failure(row,f"{type(exc).__name__}: {exc}"); results.append(record)
             errors.append(f"{ticker or row['symbol']}: {record['error']}")
+    print(json.dumps({"stage":"symbol_screening_finished","processed":len(results),"history_ready":len(history_to_save),"matches":len(matches)}),flush=True)
+    history_persistence={"saved":False}
+    if history_to_save:
+        try:
+            history_persistence=save_market_history_batch(history_to_save)
+            if not history_persistence.get("saved"):
+                errors.append(f"Supabase history persistence unavailable: {history_persistence.get('reason','unknown error')}")
+            else:
+                print(json.dumps({"stage":"market_history_persisted",**history_persistence}),flush=True)
+        except Exception as exc:
+            errors.append(f"Supabase history persistence failed: {type(exc).__name__}: {exc}")
     completed=datetime.now(IST).isoformat(); nse=sum(r["exchange"].upper()=="NSE" for r in results); bse=sum(r["exchange"].upper()=="BSE" for r in results)
     min_universe=int(os.getenv("MIN_UNIVERSE_SIZE","100"))
     universe_errors=(universe_info or {}).get("errors",[])
@@ -185,7 +192,7 @@ def main():
     summary["status"]=status; summary["failures"]=len(errors)
     try: update_scan_status(run_id,status,summary)
     except Exception as exc: errors.append(f"Final status update failed: {exc}")
-    manifest={"run_id":run_id,"date":scan_date,"started_at":started,"completed_at":datetime.now(IST).isoformat(),"status":status,"summary":summary,"persistence":persistence,"report_upload":report_upload,"telegram_message":message,"telegram_document":delivery,"errors":errors}
+    manifest={"run_id":run_id,"date":scan_date,"started_at":started,"completed_at":datetime.now(IST).isoformat(),"status":status,"summary":summary,"persistence":persistence,"history_persistence":history_persistence,"report_upload":report_upload,"telegram_message":message,"telegram_document":delivery,"errors":errors}
     (out/f"manifest_{scan_date}.json").write_text(json.dumps(manifest,indent=2,default=str),encoding="utf-8")
     print(json.dumps(manifest,indent=2,default=str))
     if status!="COMPLETED": sys.exit(2)
