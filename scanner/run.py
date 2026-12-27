@@ -76,7 +76,24 @@ def main():
     download_start=(datetime.fromisoformat(scan_date).date()-timedelta(days=900)).isoformat()
     print(json.dumps({"stage":"market_data_download_started","tickers":len(to_download),"start":download_start}),flush=True)
     bulk_data=provider.download_many(to_download,start=download_start,batch_size=50)
-    print(json.dumps({"stage":"market_data_download_finished","requested":len(to_download),"received":len(bulk_data),"missing":len(to_download)-len(bulk_data)}),flush=True)
+    exchange_downloads = {}
+    for exchange in ("NSE", "BSE"):
+        exchange_rows = universe[universe["exchange"].astype(str).str.upper() == exchange]
+        requested = exchange_rows["yahoo_ticker"].astype(str).str.strip().tolist()
+        received = sum(1 for ticker in requested if ticker in bulk_data)
+        exchange_downloads[exchange] = {
+            "requested": len(requested),
+            "received": received,
+            "missing": len(requested) - received,
+            "success_rate_pct": round((received / len(requested) * 100), 2) if requested else 0.0,
+        }
+    print(json.dumps({
+        "stage":"market_data_download_finished",
+        "requested":len(to_download),
+        "received":len(bulk_data),
+        "missing":len(to_download)-len(bulk_data),
+        "exchange_coverage":exchange_downloads,
+    }),flush=True)
     history_to_save=[]
     for _,raw in universe.iterrows():
         row=raw.to_dict(); ticker=row["yahoo_ticker"].strip()
@@ -131,7 +148,7 @@ def main():
     create_pdf(str(pdf),scan_date,len(results),matches,errors,nse=nse,bse=bse,near_matches=near_matches,started=started,completed=completed,status=status,all_results=results)
     pd.DataFrame(results).to_csv(out/f"vcp_results_{scan_date}.csv",index=False)
     (out/f"vcp_results_{scan_date}.json").write_text(json.dumps(results,indent=2,default=str),encoding="utf-8")
-    summary={"total":len(results),"nse":nse,"bse":bse,"matches":len(matches),"near_matches":sum(7 <= int(r.get("passed",0)) < 10 for r in results),"failures":len(errors),"status":status}
+    summary={"total":len(results),"nse":nse,"bse":bse,"matches":len(matches),"near_matches":sum(7 <= int(r.get("passed",0)) < 10 for r in results),"failures":len(errors),"status":status,"market_data_exchange_coverage":exchange_downloads}
     persistence={"saved":False}
     try:
         persistence=save_scan(results,scan_date,run_id,status,summary,started_at=started)
