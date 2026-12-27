@@ -125,6 +125,7 @@ class TejBazaarProvider:
             if parsed_dates.notna().any() and (parsed_dates.dropna() != pd.Timestamp(day)).any():
                 raise ValueError(f"{exchange} snapshot returned rows outside requested date {day}")
             frame["date"] = parsed_dates.fillna(pd.Timestamp(day))
+            frame["date"] = pd.to_datetime(frame["date"], errors="raise")
         frame["symbol"] = frame["symbol"].astype(str).str.strip().str.upper()
         frame = frame.dropna(subset=["date"])
         frame = frame[frame["symbol"].ne("")]
@@ -272,7 +273,8 @@ class TejBazaarProvider:
                     key = f"{exchange}:{symbol}"
                     if key in pieces:
                         group = group.sort_values("date")
-                        factor = pd.to_numeric(group.get("adj_factor_cumulative", pd.Series([1.0], index=group.index)), errors="coerce").iloc[-1]
+                        factor_values = group["adj_factor_cumulative"] if "adj_factor_cumulative" in group.columns else pd.Series(1.0, index=group.index)
+                        factor = pd.to_numeric(factor_values, errors="coerce").iloc[-1]
                         adjustment_factors[key] = float(factor) if pd.notna(factor) else 1.0
                         pieces[key].append(self._to_ohlcv(group, symbol))
                 max_date = hist["date"].max()
