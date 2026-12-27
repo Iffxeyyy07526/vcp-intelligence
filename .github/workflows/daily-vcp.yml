@@ -11,6 +11,10 @@ on:
         description: Refresh exchange universe before scan
         type: boolean
         default: true
+      force_scan:
+        description: Run even when the exchange is closed (manual testing only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -48,10 +52,14 @@ jobs:
           MARKET_HOLIDAYS_FILE: data/market_holidays.csv
         run: |
           REFRESH_FLAG=""
+          FORCE_FLAG=""
           if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.refresh_universe }}" = "true" ]; then
             REFRESH_FLAG="--refresh-universe"
           fi
-          python -m scanner.run $REFRESH_FLAG --universe data/universe.csv --out output
+          if [ "${{ inputs.force_scan }}" = "true" ]; then
+            FORCE_FLAG="--force"
+          fi
+          python -m scanner.run $REFRESH_FLAG $FORCE_FLAG --universe data/universe.csv --out output
       - name: Upload reports and execution manifest
         if: always()
         uses: actions/upload-artifact@v4
