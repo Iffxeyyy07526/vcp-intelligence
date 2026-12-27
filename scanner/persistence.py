@@ -49,7 +49,21 @@ def save_scan(rows: list[dict], scan_date: str, run_id: str, status: str, summar
                 news_rows.append({"symbol":r["symbol"],"exchange":r["exchange"],"title":article.get("title","Untitled"),
                   "url":article["url"],"published_at":article.get("published_at"),"summary":article.get("summary"),"source":article.get("source_feed")})
     if news_rows:
-        for start in range(0,len(news_rows),500): client.table("company_news").upsert(news_rows[start:start+500],on_conflict="url").execute()
+        # A shared RSS article may be discovered for several matched companies.
+        # Postgres rejects duplicate conflict keys inside a single upsert statement.
+        deduped = {}
+        for item in news_rows:
+            key = item["url"].strip()
+            if not key:
+                continue
+            previous = deduped.get(key)
+            if previous is None or len(item.get("summary") or "") > len(previous.get("summary") or ""):
+                deduped[key] = item
+        unique_news = list(deduped.values())
+        for start in range(0, len(unique_news), 250):
+            client.table("company_news").upsert(
+                unique_news[start:start + 250], on_conflict="url"
+            ).execute()
     return {"saved":True,"count":len(payload)}
 
 def delivery_previously_sent(run_id: str, channel: str) -> bool:
