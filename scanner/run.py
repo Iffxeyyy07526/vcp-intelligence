@@ -105,7 +105,7 @@ def main():
     history_to_save=[]
     for _,raw in universe.iterrows():
         row=raw.to_dict(); ticker=row["yahoo_ticker"].strip()
-        market_key=str(row.get("market_data_key") or f"{str(row[\"exchange\"]).upper()}:{str(row[\"symbol\"]).upper()}").strip()
+        market_key = str(row.get("market_data_key") or (str(row.get("exchange", "")).upper() + ":" + str(row.get("symbol", "")).upper())).strip()
         try:
             downloaded=bulk_data.get(market_key)
             if downloaded is None: raise RuntimeError(f"TejHQ returned no valid OHLCV for {market_key}")
