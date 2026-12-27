@@ -151,10 +151,12 @@ def main():
     if bse<min_bse: errors.append(f"BSE universe warning: {bse} symbols is below configured minimum {min_bse}.")
     min_nse_data=float(os.getenv("MIN_NSE_DATA_COVERAGE_PCT","90"))
     min_bse_data=float(os.getenv("MIN_BSE_DATA_COVERAGE_PCT","90"))
-    if exchange_downloads["NSE"]["success_rate_pct"] < min_nse_data:
-        errors.append(f"NSE market-data coverage {exchange_downloads[\"NSE\"][\"success_rate_pct\"]}% is below required {min_nse_data}%.")
-    if exchange_downloads["BSE"]["success_rate_pct"] < min_bse_data:
-        errors.append(f"BSE market-data coverage {exchange_downloads[\"BSE\"][\"success_rate_pct\"]}% is below required {min_bse_data}%.")
+    nse_data_pct = exchange_downloads["NSE"]["success_rate_pct"]
+    bse_data_pct = exchange_downloads["BSE"]["success_rate_pct"]
+    if nse_data_pct < min_nse_data:
+        errors.append(f"NSE market-data coverage {nse_data_pct}% is below required {min_nse_data}%.")
+    if bse_data_pct < min_bse_data:
+        errors.append(f"BSE market-data coverage {bse_data_pct}% is below required {min_bse_data}%.")
     errors.extend(universe_errors)
     status="COMPLETED" if len(results)==len(universe) and not errors else "INCOMPLETE"
     pdf=out/f"VCP_INTELLIGENCE_{scan_date.replace('-','_')}.pdf"
