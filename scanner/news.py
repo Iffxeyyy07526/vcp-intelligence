@@ -11,13 +11,9 @@ def _clean(value: str) -> str:
 def fetch_company_news(company_name: str, symbol: str, limit: int = 12) -> list[dict]:
     """Collect discoverable RSS items. Every item retains its source URL and date."""
     queries = [
-        f'"{company_name}" stock India',
-        f'"{symbol}" NSE BSE announcement',
-        f'site:nseindia.com "{symbol}" corporate announcement',
-        f'site:bseindia.com "{symbol}" corporate announcement',
-        f'"{company_name}" quarterly financial results',
-        f'"{company_name}" promoter shareholding bulk block deal',
-        f'"{company_name}" SEBI regulatory legal management change',
+        f'"{company_name}" stock India news',
+        f'"{symbol}" NSE BSE corporate announcement',
+        f'"{company_name}" results management regulatory',
     ]
     urls = [f"https://news.google.com/rss/search?q={quote(q)}&hl=en-IN&gl=IN&ceid=IN:en" for q in queries]
     urls += [x.strip() for x in os.getenv("NEWS_RSS_URLS", "").split(",") if x.strip()]
@@ -25,7 +21,7 @@ def fetch_company_news(company_name: str, symbol: str, limit: int = 12) -> list[
     items = {}
     for url in urls:
         try:
-            response=requests.get(url,headers={"User-Agent":"VCP-Intelligence/1.0"},timeout=15)
+            response=requests.get(url,headers={"User-Agent":"VCP-Intelligence/1.0"},timeout=8)
             response.raise_for_status()
             feed = feedparser.parse(response.content)
             for entry in feed.entries:
