@@ -35,6 +35,10 @@ jobs:
           cache-dependency-path: requirements.txt
       - name: Install dependencies
         run: python -m pip install --upgrade pip && pip install -r requirements.txt
+      - name: Validate scanner code and tests
+        run: |
+          python -m compileall -q scanner
+          pytest -q
       - name: Run scanner
         id: scanner
         env:
@@ -59,7 +63,7 @@ jobs:
           if [ "${{ inputs.force_scan }}" = "true" ]; then
             FORCE_FLAG="--force"
           fi
-          python -m scanner.run $REFRESH_FLAG $FORCE_FLAG --universe data/universe.csv --out output
+          python -u -m scanner.run $REFRESH_FLAG $FORCE_FLAG --universe data/universe.csv --out output
       - name: Upload reports and execution manifest
         if: always()
         uses: actions/upload-artifact@v4
