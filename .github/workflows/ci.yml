@@ -2,7 +2,7 @@ name: VCP Intelligence CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'feat/**']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -29,3 +29,23 @@ jobs:
         run: python -m compileall -q scanner
       - name: Run test suite
         run: python -m pytest -q
+
+  dashboard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package.json
+      - name: Install dashboard dependencies
+        run: npm install --no-audit --no-fund
+      - name: Type-check dashboard
+        run: npm run typecheck
+      - name: Build dashboard
+        run: npm run build

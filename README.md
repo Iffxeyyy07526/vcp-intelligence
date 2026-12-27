@@ -5,9 +5,9 @@ Automated Indian equity screening and research platform. Python owns all market-
 ## Current implementation status
 
 Implemented in this repository:
-- yfinance provider abstraction with retries, OHLCV validation and incremental history refresh.
-- NSE equity CSV importer and configurable BSE standardized scrip-master CSV/ZIP importer.
-- Supabase-backed daily OHLCV cache and completed weekly OHLCV persistence.
+- TejHQ hybrid NSE/BSE EOD provider: historical adjusted Parquet backfill plus exchange-wide keyless snapshots for the publication gap; requests are paced and retried within documented free-tier limits.
+- Exchange-qualified NSE/BSE symbol universe built from TejHQ full-market snapshots; Yahoo-style tickers are retained only as display/mapping identifiers.
+- Supabase daily and completed-weekly OHLCV persistence with bounded, idempotent batches and retry logging.
 - Completed daily-candle gate and holiday-aware Friday-week completion when the operator-maintained holiday file is populated.
 - Ten deterministic VCP predicates with independent unit tests.
 - Public RSS/Google News discovery and Gemini structured research with evidence URLs checked against retrieved source URLs.
@@ -16,7 +16,7 @@ Implemented in this repository:
 - Authenticated Next.js dashboard pages for overview, history, stock details, news, reports, monitoring and settings; manual scan dispatch is admin-email restricted.
 - GitHub Actions scheduled workflow and manual workflow dispatch.
 
-**Not yet verified as production-live:** the original scanner's DSL equivalence, full BSE universe acquisition, exchange holiday dataset completeness, actual NSE/BSE Yahoo Finance ticker coverage, third-party account credentials, Vercel deployment, GitHub workflow execution, Supabase policies/storage and Telegram delivery. Do not mark the service production-ready until the deployment checklist below passes.
+**Not yet verified as production-live:** original scanner DSL equivalence, complete NSE/BSE universe coverage, corporate-action adjustment continuity, holiday-calendar completeness, provider data quality, live Supabase persistence, Telegram delivery, Vercel deployment and dashboard access. Do not mark the service production-ready until the deployment checklist below passes.
 
 ## Architecture
 
@@ -33,7 +33,7 @@ GitHub Actions (09:30 Asia/Kolkata weekdays)
   -> authenticated Next.js dashboard on Vercel
 ```
 
-The scheduler is not a hard real-time system. GitHub Actions can delay scheduled jobs. It is configured with the Asia/Kolkata timezone at 09:30 on weekdays; actual start and completion timestamps are recorded in the execution manifest. The scanner excludes the scan-date daily candle and uses the last expected completed session.
+The scheduler is not a hard real-time system. GitHub Actions can delay scheduled jobs. It is configured with the Asia/Kolkata timezone at 09:30 on weekdays; actual start and completion timestamps are recorded in the execution manifest. The scanner excludes the scan-date daily candle and uses the last expected completed session. TejHQ keyless snapshot and Parquet coverage must be treated as provisional until corporate-action adjustment continuity and the complete exchange universe have been independently validated.
 
 ## Local setup
 
@@ -48,16 +48,11 @@ cp .env.example .env
 
 Set environment variables in `.env` (never commit it). Apply `supabase/schema.sql` in the Supabase SQL editor. Create a Supabase Auth user for dashboard access.
 
-### Exchange universe
+### Exchange universe and market data
 
-NSE universe is refreshed from the official `EQUITY_L.csv` source configured by `NSE_EQUITY_CSV_URL` (default set in `.env.example`). The importer includes NSE `EQ` and `BE` series.
+The active feature branch uses TejHQ's keyless full-market snapshots for NSE and BSE to refresh the universe. It uses historical adjusted Parquet files for backfill and exchange-wide snapshots to fill the delayed publication period. The provider filters configured equity series and uses exchange-qualified keys (`NSE:SYMBOL` / `BSE:SYMBOL`). The free API is rate-limited; request pacing is built into the provider. The included `data/universe.csv` is only a starter fallback and is **not** a production universe.
 
-BSE needs a current official standardized equity scrip master CSV or ZIP. Set `BSE_EQUITY_CSV_URL` to the authorized downloadable file and confirm its columns. Defaults match the BSE standardized security-master format:
-- `Scrip Code`
-- `Scrip Name`
-- `Security Type Flag` (`EQ`)
-
-If BSE is not configured or either exchange source fails, the scan is explicitly `INCOMPLETE`. The importer does not guess undocumented BSE endpoints. The included `data/universe.csv` has only five starter examples and is **not** a production universe.
+Important: recent snapshot rows are raw EOD prices while historical Parquet is adjusted. The current implementation bridges the recent period using the last available historical cumulative adjustment factor. This does not prove continuity across corporate actions in the publication gap. Treat this history as provisional until the provider's corporate-action data is incorporated and spot-checked.
 
 ```bash
 python -m scanner.run --refresh-universe --universe data/universe.csv --out output
@@ -69,7 +64,7 @@ For a deterministic date test:
 python -m scanner.run --as-of 2026-12-28 --force
 ```
 
-`--as-of` is for controlled tests only. It does not recreate historical vendor snapshots; yfinance may revise historical bars.
+`--as-of` is for controlled tests only. It does not recreate historical vendor snapshots.
 
 ## Holiday calendar
 
@@ -165,7 +160,7 @@ Tests cover each predicate independently, WMA weighting, weekly OHLCV resampling
 
 ## Disclosures
 
-Yahoo Finance through yfinance is an unofficial provider and coverage, accuracy, history and availability are not guaranteed. Free RSS is not comprehensive corporate research. This product is an informational screening tool, not investment advice or a buy/sell signal. Historical results do not establish future performance.
+TejHQ is a third-party EOD provider; coverage, accuracy, history and availability are not guaranteed. Its free endpoint is rate-limited, and its terms require separate permission for commercial redistribution. Free RSS is not comprehensive corporate research. This product is an informational screening tool, not investment advice or a buy/sell signal. Historical results do not establish future performance.
 
 ### Official exchange source references
 
@@ -182,17 +177,6 @@ Follow [`DEPLOYMENT_GUIDE_SIMPLE.md`](DEPLOYMENT_GUIDE_SIMPLE.md) for exact GitH
 
 ## Automated exchange-universe builder
 
-Before the scheduled scan, `--refresh-universe` now builds the symbol universe from:
-- NSE main-board equity security master (eligible equity series).
-- NSE SME equity security master.
-- BSE active Equity segment security-list endpoint.
+The active TejHQ provider refreshes the NSE and BSE universe from its full-market EOD snapshots. It records exchange-qualified market keys, the snapshot date, ISIN where supplied, and Yahoo-style ticker aliases for display/mapping compatibility. A successful response from both exchanges is required; universe and per-exchange data coverage thresholds are checked and failures are marked `INCOMPLETE`.
 
-The normalized `data/universe.csv` includes exchange, symbol, company name, series,
-ISIN, source and suggested Yahoo Finance ticker (`.NS` / `.BO`). The same refresh
-feeds the yfinance market-data scanner. BSE/NSE endpoints are public exchange
-interfaces and may throttle or change; a failed source is reported as an incomplete
-universe, never silently marked as full coverage. Individual Yahoo ticker availability
-and five-year price history are validated during the scan.
-
-No NSE/BSE URL variables are required for the normal configuration. The optional
-`NSE_EQUITY_CSV_URL` and `BSE_EQUITY_CSV_URL` variables are only for overrides.
+TejHQ is a third-party data source. Its free API is rate-limited, data accuracy and availability are not guaranteed, and commercial redistribution requires separate permission. Recent raw snapshots are currently bridged to historical adjusted prices using the last known historical adjustment factor; corporate actions during the publication gap remain a known data-quality risk.

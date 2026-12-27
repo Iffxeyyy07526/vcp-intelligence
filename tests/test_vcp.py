@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from scanner.vcp import evaluate_vcp, weekly_from_daily, wma, evaluate_conditions, CONDITION_NAMES
-from scanner.market_data import completed_daily_bars
+from scanner.market_data import MarketDataResult, completed_daily_bars
 
 def _args():
     return dict(we13=12,we26=10,ws50=9,ws40_now=12,ws40_5w=10,ws40_10w=8,
@@ -30,7 +30,7 @@ def test_weekly_ohlcv_aggregation():
     w=weekly_from_daily(d).iloc[-1]
     assert w.Open==10 and w.High==15 and w.Low==9 and w.Close==14 and w.Volume==6
 
-def test_incomplete_current_day_is_excluded():
+def test_market_data_result_defaults_to_tejhq_provider():\n    result = MarketDataResult("NSE:TEST", pd.DataFrame())\n    assert result.provider == "tejhq-hybrid-eod"\n\ndef test_incomplete_current_day_is_excluded():
     idx=pd.to_datetime(["2026-01-02","2026-01-05"])
     d=pd.DataFrame({"Close":[1,2]},index=idx)
     assert list(completed_daily_bars(d,as_of=pd.Timestamp("2026-01-05").date()).Close)==[1]

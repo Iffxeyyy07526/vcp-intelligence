@@ -91,4 +91,20 @@ def research_company(company: str, symbol: str, exchange: str, news: list[dict])
         parsed["coverage_note"]="Public RSS search only; NSE/BSE filing coverage is not guaranteed. Verify official exchange disclosures."
         return {**empty, **parsed}
     except Exception as exc:
-        return {**empty,"research_summary":f"AI research unavailable: {type(exc).__name__}","classification":"HEADLINES_ONLY"}
+        # Keep the exact provider diagnostic in the run manifest/PDF (never the API key).
+        # This distinguishes quota, model, schema, authentication and transport failures.
+        detail = re.sub(r"(?i)(key|token|authorization)(\\s*[:=]\\s*)[^,\\s]+", r"\\1\\2[redacted]", str(exc))
+        detail = re.sub(r"\\s+", " ", detail).strip()[:400]
+        print(json.dumps({
+            "stage": "gemini_research_failed",
+            "symbol": symbol,
+            "exchange": exchange,
+            "error_type": type(exc).__name__,
+            "error": detail,
+        }), flush=True)
+        return {
+            **empty,
+            "research_summary": f"AI research unavailable ({type(exc).__name__}): {detail or 'No provider detail returned'}. Source headlines are retained without AI interpretation.",
+            "classification": "HEADLINES_ONLY",
+            "research_error": {"type": type(exc).__name__, "message": detail},
+        }

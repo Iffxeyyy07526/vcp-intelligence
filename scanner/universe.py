@@ -166,7 +166,7 @@ def _fetch_bse(session: requests.Session) -> tuple[pd.DataFrame, str]:
         # The community mirror can contain stale/incomplete records. Keep only
         # well-formed BSE equity identifiers with an Indian equity ISIN and a
         # populated security group. This is a data-quality gate, not proof that
-        # Yahoo Finance currently has a price history for every retained scrip.
+        # The retained BSE records have validated scrip codes, ISINs and security groups.
         before_filter = len(result)
         result["symbol"] = result["symbol"].astype(str).str.strip()
         result["isin"] = result["isin"].astype(str).str.strip().str.upper()
@@ -191,7 +191,7 @@ def _fetch_bse(session: requests.Session) -> tuple[pd.DataFrame, str]:
 def refresh_universe(output: str = "data/universe.csv") -> dict:
     """Refresh NSE main-board + SME and BSE active equity listings.
 
-    Writes a normalized CSV consumed by the yfinance scanner. A failed exchange
+    Writes a normalized exchange universe; TejHQ supplies the OHLCV history. A failed exchange
     source is never silently treated as complete; the last-known-good file is
     preserved if no source succeeds.
     """

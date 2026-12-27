@@ -5,7 +5,8 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import pandas as pd
 from dotenv import load_dotenv
-from scanner.market_data import YahooFinanceProvider, completed_daily_bars
+from scanner.market_data import completed_daily_bars
+from scanner.tej_bazaar import TejBazaarProvider
 from scanner.vcp import evaluate_vcp, CONDITION_NAMES
 from scanner.report import create_pdf
 from scanner.delivery import send_telegram_document, send_telegram_message
@@ -15,7 +16,7 @@ from scanner.universe import refresh_universe
 
 IST=ZoneInfo("Asia/Kolkata")
 def _failure(row, reason):
-    return {"symbol":str(row.get("symbol","")),"exchange":str(row.get("exchange","")),"yahoo_ticker":str(row.get("yahoo_ticker","")),"company_name":str(row.get("company_name","")),"eligible":False,"passed":0,"total":10,"error":reason,"conditions":{k:False for k in CONDITION_NAMES},"metrics":{}}
+    return {"symbol":str(row.get("symbol","")),"exchange":str(row.get("exchange","")),"yahoo_ticker":str(row.get("yahoo_ticker","")),"company_name":str(row.get("company_name","")),"provider":str(row.get("provider","tej-bazaar")),"eligible":False,"passed":0,"total":10,"error":reason,"conditions":{k:False for k in CONDITION_NAMES},"metrics":{}}
 def _exchange_holidays(exchange: str, holiday_file: str) -> set[str]:
     p=Path(holiday_file)
     if not p.exists(): return set()
@@ -49,9 +50,10 @@ def main():
     args=ap.parse_args(); now=datetime.now(IST); scan_date=args.as_of or now.date().isoformat()
     out=Path(args.out); out.mkdir(parents=True,exist_ok=True)
     universe_info=None; bootstrap_errors=[]
+    provider=TejBazaarProvider()
     if args.refresh_universe:
         try:
-            universe_info=refresh_universe(args.universe)
+            universe_info=provider.refresh_universe(args.universe, as_of=datetime.fromisoformat(scan_date).date())
             print(json.dumps({"universe_refresh":universe_info},indent=2))
         except Exception as exc:
             bootstrap_errors.append(f"Universe refresh failed: {type(exc).__name__}: {exc}")
@@ -70,16 +72,22 @@ def main():
             log_agent_event(run_id,"universe_builder","INFO" if universe_info.get("complete") else "WARNING","exchange_universe_refreshed",universe_info)
         except Exception as exc:
             print(f"Universe Builder agent log unavailable: {type(exc).__name__}: {exc}")
-    results=[]; errors=list(bootstrap_errors); matches=[]; provider=YahooFinanceProvider()
+    results=[]; errors=list(bootstrap_errors); matches=[]
     holiday_file=os.getenv("MARKET_HOLIDAYS_FILE","data/market_holidays.csv")
-    to_download=universe["yahoo_ticker"].astype(str).str.strip().tolist()
+    if "market_data_key" in universe.columns:
+        to_download=universe["market_data_key"].astype(str).str.strip().tolist()
+    else:
+        to_download=[f"{str(r.exchange).upper()}:{str(r.symbol).upper()}" for r in universe.itertuples()]
     download_start=(datetime.fromisoformat(scan_date).date()-timedelta(days=900)).isoformat()
-    print(json.dumps({"stage":"market_data_download_started","tickers":len(to_download),"start":download_start}),flush=True)
+    print(json.dumps({"stage":"market_data_download_started","symbols":len(to_download),"start":download_start,"provider":"tejhq-hybrid-eod"}),flush=True)
     bulk_data=provider.download_many(to_download,start=download_start,batch_size=50)
     exchange_downloads = {}
     for exchange in ("NSE", "BSE"):
         exchange_rows = universe[universe["exchange"].astype(str).str.upper() == exchange]
-        requested = exchange_rows["yahoo_ticker"].astype(str).str.strip().tolist()
+        if "market_data_key" in exchange_rows.columns:
+            requested = exchange_rows["market_data_key"].astype(str).str.strip().tolist()
+        else:
+            requested = [f"{exchange}:{str(r.symbol).upper()}" for r in exchange_rows.itertuples()]
         received = sum(1 for ticker in requested if ticker in bulk_data)
         exchange_downloads[exchange] = {
             "requested": len(requested),
@@ -97,9 +105,10 @@ def main():
     history_to_save=[]
     for _,raw in universe.iterrows():
         row=raw.to_dict(); ticker=row["yahoo_ticker"].strip()
+        market_key = str(row.get("market_data_key") or (str(row.get("exchange", "")).upper() + ":" + str(row.get("symbol", "")).upper())).strip()
         try:
-            downloaded=bulk_data.get(ticker)
-            if downloaded is None: raise RuntimeError("Yahoo bulk download returned no valid OHLCV for this ticker")
+            downloaded=bulk_data.get(market_key)
+            if downloaded is None: raise RuntimeError(f"TejHQ returned no valid OHLCV for {market_key}")
             merged=downloaded.frame
             downloaded_at=downloaded.downloaded_at
             bars=completed_daily_bars(merged,as_of=datetime.fromisoformat(scan_date).date())
@@ -110,13 +119,18 @@ def main():
             exchange_holidays=_exchange_holidays(row["exchange"],holiday_file)
             result=evaluate_vcp(bars,holiday_dates=exchange_holidays)
             if int(result.get("passed",0)) >= 7:
-                history_to_save.append({"symbol":row["symbol"],"exchange":row["exchange"],"company_name":row["company_name"],"yahoo_ticker":ticker,"frame":merged,"holiday_dates":exchange_holidays})
+                history_to_save.append({"symbol":row["symbol"],"exchange":row["exchange"],"company_name":row["company_name"],"yahoo_ticker":ticker,"provider":downloaded.provider,"frame":merged,"holiday_dates":exchange_holidays})
             if result.get("error"): errors.append(f"{ticker}: {result['error']}")
-            record={"symbol":row["symbol"],"exchange":row["exchange"],"yahoo_ticker":ticker,"company_name":row["company_name"],**result,"provider":"yfinance","downloaded_at":downloaded_at}
+            record={"symbol":row["symbol"],"exchange":row["exchange"],"yahoo_ticker":ticker,"company_name":row["company_name"],**result,"provider":downloaded.provider,"downloaded_at":downloaded_at}
             results.append(record)
             if record.get("eligible"):
                 news=fetch_company_news(record["company_name"],record["symbol"])
                 record["research"]=research_company(record["company_name"],record["symbol"],record["exchange"],news)
+                if record["research"].get("research_error"):
+                    detail = record["research"]["research_error"]
+                    errors.append(f"{ticker}: Gemini research failed: {detail.get('type', 'UnknownError')} - {detail.get('message', '')}")
+                elif news and record["research"].get("classification") == "HEADLINES_ONLY":
+                    errors.append(f"{ticker}: AI research unavailable; headlines-only fallback used.")
                 matches.append(record)
         except Exception as exc:
             record=_failure(row,f"{type(exc).__name__}: {exc}"); results.append(record)
@@ -139,13 +153,21 @@ def main():
     universe_errors=(universe_info or {}).get("errors",[])
     if len(universe)<min_universe: errors.append(f"Universe coverage warning: {len(universe)} symbols is below configured minimum {min_universe}.")
     min_nse=int(os.getenv("MIN_NSE_SYMBOLS","1000")); min_bse=int(os.getenv("MIN_BSE_SYMBOLS","1000"))
-    if nse<min_nse: errors.append(f"NSE coverage warning: {nse} symbols is below configured minimum {min_nse}.")
-    if bse<min_bse: errors.append(f"BSE coverage warning: {bse} symbols is below configured minimum {min_bse}.")
+    if nse<min_nse: errors.append(f"NSE universe warning: {nse} symbols is below configured minimum {min_nse}.")
+    if bse<min_bse: errors.append(f"BSE universe warning: {bse} symbols is below configured minimum {min_bse}.")
+    min_nse_data=float(os.getenv("MIN_NSE_DATA_COVERAGE_PCT","90"))
+    min_bse_data=float(os.getenv("MIN_BSE_DATA_COVERAGE_PCT","90"))
+    nse_data_pct = exchange_downloads["NSE"]["success_rate_pct"]
+    bse_data_pct = exchange_downloads["BSE"]["success_rate_pct"]
+    if nse_data_pct < min_nse_data:
+        errors.append(f"NSE market-data coverage {nse_data_pct}% is below required {min_nse_data}%.")
+    if bse_data_pct < min_bse_data:
+        errors.append(f"BSE market-data coverage {bse_data_pct}% is below required {min_bse_data}%.")
     errors.extend(universe_errors)
     status="COMPLETED" if len(results)==len(universe) and not errors else "INCOMPLETE"
     pdf=out/f"VCP_INTELLIGENCE_{scan_date.replace('-','_')}.pdf"
     near_matches=sum(7 <= int(r.get("passed",0)) < 10 for r in results)
-    create_pdf(str(pdf),scan_date,len(results),matches,errors,nse=nse,bse=bse,near_matches=near_matches,started=started,completed=completed,status=status,all_results=results)
+    create_pdf(str(pdf),scan_date,len(results),matches,errors,nse=nse,bse=bse,near_matches=near_matches,started=started,completed=completed,status=status,all_results=results,provider="TejHQ hybrid EOD")
     pd.DataFrame(results).to_csv(out/f"vcp_results_{scan_date}.csv",index=False)
     (out/f"vcp_results_{scan_date}.json").write_text(json.dumps(results,indent=2,default=str),encoding="utf-8")
     summary={"total":len(results),"nse":nse,"bse":bse,"matches":len(matches),"near_matches":sum(7 <= int(r.get("passed",0)) < 10 for r in results),"failures":len(errors),"status":status,"market_data_exchange_coverage":exchange_downloads}
