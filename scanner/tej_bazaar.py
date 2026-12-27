@@ -40,18 +40,36 @@ class TejBazaarProvider:
         self._last_api_request = 0.0
 
     def _get_json(self, url: str, params: dict | None = None) -> dict:
-        wait = self.request_spacing - (time.monotonic() - self._last_api_request)
-        if wait > 0:
-            time.sleep(wait)
-        response = self.session.get(url, params=params, timeout=self.timeout)
-        self._last_api_request = time.monotonic()
-        if response.status_code == 404:
-            return {"data": [], "meta": {"not_found": True}}
-        response.raise_for_status()
-        payload = response.json()
-        if not isinstance(payload, dict):
-            raise ValueError(f"Unexpected TejHQ response type: {type(payload).__name__}")
-        return payload
+        last_error = None
+        for attempt in range(3):
+            wait = self.request_spacing - (time.monotonic() - self._last_api_request)
+            if wait > 0:
+                time.sleep(wait)
+            try:
+                response = self.session.get(url, params=params, timeout=self.timeout)
+                self._last_api_request = time.monotonic()
+                if response.status_code == 404:
+                    return {"data": [], "meta": {"not_found": True}}
+                if response.status_code == 429:
+                    retry_after = float(response.headers.get("Retry-After", "5"))
+                    time.sleep(min(max(retry_after, 1), 60))
+                    last_error = RuntimeError("TejHQ API rate limit (429)")
+                    continue
+                if response.status_code >= 500:
+                    last_error = RuntimeError(f"TejHQ API server error: {response.status_code}")
+                    if attempt < 2:
+                        time.sleep(2 ** attempt)
+                        continue
+                response.raise_for_status()
+                payload = response.json()
+                if not isinstance(payload, dict):
+                    raise ValueError(f"Unexpected TejHQ response type: {type(payload).__name__}")
+                return payload
+            except requests.RequestException as exc:
+                last_error = exc
+                if attempt < 2:
+                    time.sleep(2 ** attempt)
+        raise RuntimeError(f"TejHQ API request failed after retries: {last_error}")
 
     @staticmethod
     def _find_trading_date(value: Any) -> str | None:
@@ -100,6 +118,10 @@ class TejBazaarProvider:
         frame["symbol"] = frame["symbol"].astype(str).str.strip().str.upper()
         frame = frame.dropna(subset=["date"])
         frame = frame[frame["symbol"].ne("")]
+        if "series" in frame.columns:
+            allowed = {"EQ", "BE", "BZ"} if exchange.upper() == "NSE" else {"A", "B", "T"}
+            frame["series"] = frame["series"].astype(str).str.upper().str.strip()
+            frame = frame[frame["series"].isin(allowed)]
         return frame
 
     def _year_url(self, exchange: str, year: int) -> str:
