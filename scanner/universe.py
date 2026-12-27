@@ -170,6 +170,7 @@ def refresh_universe(output: str = "data/universe.csv") -> dict:
     errors: list[str] = []
 
     # Explicit URL overrides remain available for controlled deployments/tests.
+    print("Universe refresh: starting NSE/BSE security-master downloads", flush=True)
     nse_override = os.getenv("NSE_EQUITY_CSV_URL", "").strip()
     if nse_override:
         try:
@@ -184,13 +185,16 @@ def refresh_universe(output: str = "data/universe.csv") -> dict:
             ("NSE_SME", NSE_SME_URLS, "SME"),
         ):
             try:
+                print(f"Universe refresh: downloading {label}", flush=True)
                 data, source = _fetch_nse(session, urls, segment)
                 frames.append(data)
                 sources[label] = {"url": source, "rows": len(data)}
+                print(f"Universe refresh: {label} loaded {len(data)} rows", flush=True)
             except Exception as exc:
                 errors.append(f"{label} universe: {type(exc).__name__}: {exc}")
 
     try:
+        print("Universe refresh: downloading BSE", flush=True)
         bse_override = os.getenv("BSE_EQUITY_CSV_URL", "").strip()
         if bse_override:
             frame = _read_csv_url(bse_override, session)
@@ -214,6 +218,7 @@ def refresh_universe(output: str = "data/universe.csv") -> dict:
             bse, source = _fetch_bse(session)
         frames.append(bse)
         sources["BSE"] = {"url": source, "rows": len(bse)}
+        print(f"Universe refresh: BSE loaded {len(bse)} rows", flush=True)
     except Exception as exc:
         errors.append(f"BSE universe: {type(exc).__name__}: {exc}")
 
@@ -227,6 +232,7 @@ def refresh_universe(output: str = "data/universe.csv") -> dict:
     path = Path(output)
     path.parent.mkdir(parents=True, exist_ok=True)
     result.to_csv(path, index=False)
+    print(f"Universe refresh complete: total={len(result)}", flush=True)
     nse_count = int((result.exchange == "NSE").sum())
     bse_count = int((result.exchange == "BSE").sum())
     return {
