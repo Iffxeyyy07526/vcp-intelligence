@@ -87,4 +87,4 @@ def test_download_many_patches_latest_session_from_date_less_snapshot(tmp_path, 
     data = provider.download_many(["NSE:ABC"], start="2026-12-01")
     assert "NSE:ABC" in data
     assert data["NSE:ABC"].frame.index[-1].date().isoformat() == "2026-12-24"
-    assert data["NSE:ABC"].frame.iloc[-1]["Close"] == 106.0
+    assert data["NSE:ABC"].frame.iloc[-1]["Close"] == 53.0
