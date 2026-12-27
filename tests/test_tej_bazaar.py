@@ -49,3 +49,24 @@ def test_tej_provider_returns_adjusted_historical_ohlcv(tmp_path, monkeypatch):
     assert row["Close"] == 53.0
     assert row["Volume"] == 12000
     assert data["NSE:ABC"].provider == "tejhq-hybrid-eod"
+
+
+def test_snapshot_schema_without_row_date_uses_requested_trading_date(tmp_path, monkeypatch):
+    provider = TejBazaarProvider(cache_dir=str(tmp_path), request_spacing=0)
+    payload_rows = _sample("NSE").drop(columns=["date"]).to_dict("records")
+    monkeypatch.setattr(provider, "_get_json", lambda url, params=None: {"data": payload_rows, "meta": {}})
+    frame = provider._snapshot("NSE", date(2026, 12, 24))
+    assert frame["date"].dt.strftime("%Y-%m-%d").tolist() == ["2026-12-24", "2026-12-24"]
+    assert frame["symbol"].tolist() == ["ABC", "ABC"]
+
+
+def test_snapshot_rejects_rows_with_wrong_explicit_date(tmp_path, monkeypatch):
+    provider = TejBazaarProvider(cache_dir=str(tmp_path), request_spacing=0)
+    payload_rows = _sample("NSE").to_dict("records")
+    monkeypatch.setattr(provider, "_get_json", lambda url, params=None: {"data": payload_rows, "meta": {}})
+    try:
+        provider._snapshot("NSE", date(2026, 12, 25))
+    except ValueError as exc:
+        assert "outside requested date" in str(exc)
+    else:
+        raise AssertionError("Snapshot with a mismatched explicit date must be rejected")
