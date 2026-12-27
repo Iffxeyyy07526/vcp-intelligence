@@ -79,7 +79,7 @@ def test_download_many_patches_latest_session_from_date_less_snapshot(tmp_path, 
     monkeypatch.setattr(provider, "latest_trading_date", lambda: date(2026, 12, 24))
     monkeypatch.setattr(provider, "_load_year", lambda exchange, year: historical)
     raw_snapshot = pd.DataFrame({
-        "symbol": ["ABC"], "series": ["EQ"], "isin": ["INE000A01000"],
+        "date": pd.to_datetime(["2026-12-24"]), "symbol": ["ABC"], "series": ["EQ"], "isin": ["INE000A01000"],
         "open": [102.0], "high": [107.0], "low": [101.0],
         "close": [106.0], "volume": [12000],
     })
