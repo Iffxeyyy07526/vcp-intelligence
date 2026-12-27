@@ -126,6 +126,11 @@ def main():
             if record.get("eligible"):
                 news=fetch_company_news(record["company_name"],record["symbol"])
                 record["research"]=research_company(record["company_name"],record["symbol"],record["exchange"],news)
+                if record["research"].get("research_error"):
+                    detail = record["research"]["research_error"]
+                    errors.append(f"{ticker}: Gemini research failed: {detail.get('type', 'UnknownError')} - {detail.get('message', '')}")
+                elif news and record["research"].get("classification") == "HEADLINES_ONLY":
+                    errors.append(f"{ticker}: AI research unavailable; headlines-only fallback used.")
                 matches.append(record)
         except Exception as exc:
             record=_failure(row,f"{type(exc).__name__}: {exc}"); results.append(record)
@@ -162,7 +167,7 @@ def main():
     status="COMPLETED" if len(results)==len(universe) and not errors else "INCOMPLETE"
     pdf=out/f"VCP_INTELLIGENCE_{scan_date.replace('-','_')}.pdf"
     near_matches=sum(7 <= int(r.get("passed",0)) < 10 for r in results)
-    create_pdf(str(pdf),scan_date,len(results),matches,errors,nse=nse,bse=bse,near_matches=near_matches,started=started,completed=completed,status=status,all_results=results)
+    create_pdf(str(pdf),scan_date,len(results),matches,errors,nse=nse,bse=bse,near_matches=near_matches,started=started,completed=completed,status=status,all_results=results,provider="TejHQ hybrid EOD")
     pd.DataFrame(results).to_csv(out/f"vcp_results_{scan_date}.csv",index=False)
     (out/f"vcp_results_{scan_date}.json").write_text(json.dumps(results,indent=2,default=str),encoding="utf-8")
     summary={"total":len(results),"nse":nse,"bse":bse,"matches":len(matches),"near_matches":sum(7 <= int(r.get("passed",0)) < 10 for r in results),"failures":len(errors),"status":status,"market_data_exchange_coverage":exchange_downloads}
