@@ -4,13 +4,13 @@ from datetime import date
 from scanner.tej_bazaar import TejBazaarProvider
 
 
-def _sample():
+def _sample(exchange='NSE'):
     return pd.DataFrame({
         "date": pd.to_datetime(["2026-12-23", "2026-12-24"]),
         "symbol": ["ABC", "ABC"],
         "name": ["ABC Limited", "ABC Limited"],
         "isin": ["INE000A01000", "INE000A01000"],
-        "series": ["EQ", "EQ"],
+        "series": ["EQ", "EQ"] if exchange == "NSE" else ["A", "A"],
         "open": [100.0, 102.0],
         "high": [105.0, 107.0],
         "low": [99.0, 101.0],
@@ -24,7 +24,7 @@ def _sample():
 def test_tej_provider_builds_universe_from_live_exchange_snapshots(tmp_path, monkeypatch):
     provider = TejBazaarProvider(cache_dir=str(tmp_path), request_spacing=0)
     monkeypatch.setattr(provider, "latest_trading_date", lambda: date(2026, 12, 24))
-    monkeypatch.setattr(provider, "_snapshot", lambda exchange, day: _sample())
+    monkeypatch.setattr(provider, "_snapshot", lambda exchange, day: _sample(exchange))
     result = provider.refresh_universe(str(tmp_path / "universe.csv"))
     frame = pd.read_csv(tmp_path / "universe.csv")
     assert result["complete"] is True
@@ -36,7 +36,7 @@ def test_tej_provider_builds_universe_from_live_exchange_snapshots(tmp_path, mon
 def test_tej_provider_returns_adjusted_historical_ohlcv(tmp_path, monkeypatch):
     provider = TejBazaarProvider(cache_dir=str(tmp_path), request_spacing=0)
     monkeypatch.setattr(provider, "latest_trading_date", lambda: date(2026, 12, 24))
-    monkeypatch.setattr(provider, "_load_year", lambda exchange, year: _sample())
+    monkeypatch.setattr(provider, "_load_year", lambda exchange, year: _sample(exchange))
     data = provider.download_many(
         ["NSE:ABC", "BSE:ABC", "NSE:MISSING"],
         start="2026-12-01",
