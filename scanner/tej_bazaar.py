@@ -111,10 +111,20 @@ class TejBazaarProvider:
             return pd.DataFrame()
         frame = pd.DataFrame(rows)
         frame.columns = [str(c).strip().lower() for c in frame.columns]
-        missing = REQUIRED_SOURCE - set(frame.columns)
+        # TejHQ's documented snapshot schema intentionally omits a per-row
+        # date: the requested trading date is supplied in the query string.
+        # Accept that schema and attach the requested date to every row.
+        required_snapshot = REQUIRED_SOURCE - {"date"}
+        missing = required_snapshot - set(frame.columns)
         if missing:
             raise ValueError(f"{exchange} snapshot missing fields: {sorted(missing)}")
-        frame["date"] = pd.to_datetime(frame["date"], errors="coerce").dt.normalize()
+        if "date" not in frame.columns:
+            frame["date"] = day.isoformat()
+        else:
+            parsed_dates = pd.to_datetime(frame["date"], errors="coerce").dt.normalize()
+            if parsed_dates.notna().any() and (parsed_dates.dropna() != pd.Timestamp(day)).any():
+                raise ValueError(f"{exchange} snapshot returned rows outside requested date {day}")
+            frame["date"] = parsed_dates.fillna(pd.Timestamp(day))
         frame["symbol"] = frame["symbol"].astype(str).str.strip().str.upper()
         frame = frame.dropna(subset=["date"])
         frame = frame[frame["symbol"].ne("")]
