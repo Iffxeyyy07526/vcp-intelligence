@@ -38,7 +38,7 @@ jobs:
       - name: Validate scanner code and tests
         run: |
           python -m compileall -q scanner
-          pytest -q
+          python -m pytest -q
       - name: Run scanner
         id: scanner
         env:
