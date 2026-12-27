@@ -132,7 +132,7 @@ def save_market_history(symbol: str, exchange: str, company_name: str, yahoo_tic
     if daily_since: weekly=weekly.loc[weekly.index >= pd.Timestamp(daily_since)]
     weekly_payload=[]
     for idx,row in weekly.iterrows():
-        weekly_payload.append({"stock_id":stock_id,"week_ending":idx.date().isoformat(),"open":float(row.Open),"high":float(row.High),"low":float(row.Low),"close":float(row.Close),"volume":int(row.Volume) if row.Volume==row.Volume else None,"provider":"yfinance"})
+        weekly_payload.append({"stock_id":stock_id,"week_ending":idx.date().isoformat(),"open":float(row.Open),"high":float(row.High),"low":float(row.Low),"close":float(row.Close),"volume":int(row.Volume) if row.Volume==row.Volume else None,"provider":"tejhq-hybrid-eod"})
     for start in range(0,len(weekly_payload),500):
         client.table("ohlcv_weekly").upsert(weekly_payload[start:start+500],on_conflict="stock_id,week_ending,provider").execute()
     return {"saved":True,"count":len(payload),"weekly_count":len(weekly_payload)}
