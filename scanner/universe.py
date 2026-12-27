@@ -171,7 +171,7 @@ def _fetch_bse(session: requests.Session) -> tuple[pd.DataFrame, str]:
         result["symbol"] = result["symbol"].astype(str).str.strip()
         result["isin"] = result["isin"].astype(str).str.strip().str.upper()
         result["series"] = result["series"].astype(str).str.strip().str.upper()
-        valid_code = result["symbol"].str.fullmatch(r"\\d{6}", na=False)
+        valid_code = result["symbol"].str.fullmatch(r"\d{6}", na=False)
         valid_isin = result["isin"].str.fullmatch(r"INE[A-Z0-9]{9}", na=False)
         valid_group = result["series"].str.len().gt(0)
         result = result[valid_code & valid_isin & valid_group].copy()
