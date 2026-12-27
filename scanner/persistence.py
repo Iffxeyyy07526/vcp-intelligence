@@ -132,3 +132,73 @@ def update_scan_status(run_id: str, status: str, summary: dict | None = None):
     payload={"status":status,"completed_at":datetime.now(timezone.utc).isoformat()}
     if summary is not None: payload["summary"]=summary
     client.table("vcp_scans").update(payload).eq("run_id",run_id).execute()
+
+def save_market_history_batch(records: list[dict]):
+    """Persist many symbols with bounded bulk upserts instead of 3+ requests per ticker."""
+    client = _client()
+    if client is None:
+        return {"saved": False, "reason": "Supabase credentials not configured"}
+    from scanner.vcp import completed_weekly_from_daily
+
+    stock_rows = [{
+        "symbol": item["symbol"], "exchange": item["exchange"],
+        "company_name": item["company_name"], "active": True,
+    } for item in records]
+    stock_response = client.table("stocks").upsert(
+        stock_rows, on_conflict="symbol,exchange"
+    ).select("id,symbol,exchange").execute()
+    stock_ids = {
+        (row["symbol"], row["exchange"]): row["id"]
+        for row in (stock_response.data or [])
+    }
+    if len(stock_ids) != len(stock_rows):
+        raise RuntimeError(
+            f"Supabase returned {len(stock_ids)} stock IDs for {len(stock_rows)} stock rows"
+        )
+
+    symbol_rows = [{
+        "stock_id": stock_ids[(item["symbol"], item["exchange"])],
+        "yahoo_ticker": item["yahoo_ticker"],
+        "mapping_source": "Yahoo Finance convention",
+    } for item in records]
+    for start in range(0, len(symbol_rows), 500):
+        client.table("stock_symbols").upsert(
+            symbol_rows[start:start + 500], on_conflict="yahoo_ticker"
+        ).execute()
+
+    daily_rows, weekly_rows = [], []
+    for item in records:
+        stock_id = stock_ids[(item["symbol"], item["exchange"])]
+        frame = item["frame"]
+        for idx, row in frame.iterrows():
+            daily_rows.append({
+                "stock_id": stock_id, "candle_date": idx.date().isoformat(),
+                "open": float(row.Open), "high": float(row.High),
+                "low": float(row.Low), "close": float(row.Close),
+                "volume": int(row.Volume) if pd.notna(row.Volume) else None,
+                "provider": "yfinance",
+            })
+        weekly = completed_weekly_from_daily(frame, item.get("holiday_dates"))
+        for idx, row in weekly.iterrows():
+            weekly_rows.append({
+                "stock_id": stock_id, "week_ending": idx.date().isoformat(),
+                "open": float(row.Open), "high": float(row.High),
+                "low": float(row.Low), "close": float(row.Close),
+                "volume": int(row.Volume) if pd.notna(row.Volume) else None,
+                "provider": "yfinance",
+            })
+
+    for start in range(0, len(daily_rows), 500):
+        client.table("ohlcv_daily").upsert(
+            daily_rows[start:start + 500],
+            on_conflict="stock_id,candle_date,provider"
+        ).execute()
+    for start in range(0, len(weekly_rows), 500):
+        client.table("ohlcv_weekly").upsert(
+            weekly_rows[start:start + 500],
+            on_conflict="stock_id,week_ending,provider"
+        ).execute()
+    return {
+        "saved": True, "stocks": len(stock_rows),
+        "daily_rows": len(daily_rows), "weekly_rows": len(weekly_rows),
+    }
