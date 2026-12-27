@@ -1,0 +1,2 @@
+import Link from "next/link";
+export default function Nav(){return <nav style={{display:"flex",gap:16,flexWrap:"wrap",padding:"17px 0",borderBottom:"1px solid #272a40",fontSize:11,color:"#aeb1c7"}}>{[["Overview","/"],["History","/history"],["News","/news"],["Reports","/reports"],["Monitoring","/monitoring"],["Settings","/settings"]].map(([label,href])=><Link key={href} href={href} style={{color:"inherit"}}>{label}</Link>)}</nav>}

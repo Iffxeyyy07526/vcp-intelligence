@@ -1,0 +1,27 @@
+import { redirect } from "next/navigation";
+import { createSupabaseServerClient } from "../lib/supabase/server";
+import Nav from "../components/nav";
+import ScanTrigger from "../components/scan-trigger";
+
+type Result={id:string;scan_date:string;symbol:string;exchange:string;company_name:string;close:number|null;passed:number;eligible:boolean;error:string|null;conditions:Record<string,boolean>;as_of:string|null};
+async function load(){
+ const db=await createSupabaseServerClient();
+ const {data:{user}}=await db.auth.getUser(); if(!user) redirect("/login");
+ const {data:scans,error:scanError}=await db.from("vcp_scans").select("*").order("scan_date",{ascending:false}).limit(1);
+ const scan=scans?.[0]??null;
+ if(!scan)return {rows:[] as Result[],scan:null,error:scanError?.message??null};
+ const {data,error}=await db.from("vcp_results").select("*").eq("run_id",scan.run_id).order("passed",{ascending:false}).limit(1000);
+ return {rows:(data??[]) as Result[],scan,error:error?.message??null};
+}
+export const dynamic="force-dynamic";
+export default async function Home(){
+ const {rows,scan,error}=await load(); const matches=rows.filter(x=>x.eligible); const nse=rows.filter(x=>x.exchange==="NSE").length,bse=rows.filter(x=>x.exchange==="BSE").length;
+ const quality=rows.length?Math.round((rows.filter(x=>!x.error).length/rows.length)*100):0;
+ return <main className="shell"><header className="topbar"><div className="brand">VCP <span>INTELLIGENCE</span></div><form action="/auth/signout" method="post"><button style={{background:"transparent",border:"1px solid #34364e",color:"#aeb1c7",padding:"8px 12px",borderRadius:8}}>Sign out</button></form></header><Nav/>
+ <section className="hero"><div><div className="eyebrow">MARKET SCANNER / DAILY BRIEF</div><h1>Market intelligence, <span style={{color:"#a982ff"}}>without the noise.</span></h1><div className="muted" style={{fontSize:12}}>NSE + BSE · 10-condition deterministic VCP screen · Source-backed research</div></div><div style={{display:"grid",gap:12,justifyItems:"end"}}><div className="status">● {scan?.status??"AWAITING FIRST SCAN"}</div><ScanTrigger/></div></section>
+ {error&&<div className="panel" style={{borderColor:"#704056",marginBottom:15,color:"#f2a8bd"}}>Database notice: {error}</div>}
+ <section className="grid">{[["SYMBOLS PROCESSED",rows.length],["FULL VCP MATCHES",matches.length],["NSE / BSE",`${nse} / ${bse}`],["DATA COMPLETENESS",`${quality}%`]].map(([label,value])=><div className="panel" key={String(label)}><div className="metric-label">{label}</div><div className="metric">{value}</div><div className="bar" style={{marginTop:14}}><i style={{width:`${label==="DATA COMPLETENESS"?quality:label==="FULL VCP MATCHES"?(rows.length?matches.length/rows.length*100:0):100}%`}}/></div></div>)}</section>
+ <section className="split section"><div className="panel"><div className="section-head"><h2>Latest scan</h2><span className="eyebrow">RUN STATUS</span></div><div style={{fontSize:25,fontWeight:800}}>{scan?.scan_date??"—"}</div><p className="muted" style={{fontSize:11}}>Run ID: <span className="mono">{scan?.run_id??"Not available"}</span></p><p className="muted" style={{fontSize:11}}>The scanner excludes the current incomplete daily candle. A scan marked INCOMPLETE must not be treated as full-universe coverage.</p></div><div className="panel"><div className="section-head"><h2>Screening integrity</h2><span className="eyebrow">QUALITY GATE</span></div><div style={{display:"flex",justifyContent:"space-between",fontSize:12,margin:"13px 0"}}><span className="muted">Rows with usable data</span><b>{quality}%</b></div><div className="bar"><i style={{width:`${quality}%`}}/></div><p className="muted" style={{fontSize:11,marginTop:14}}>Every listed symbol receives a pass/fail result or an explicit failure reason.</p></div></section>
+ <section className="section"><div className="section-head"><h2>VCP scan results</h2><span className="eyebrow">LATEST UNIVERSE · TOP 1,000</span></div><div className="table-wrap"><table><thead><tr><th>Company / Symbol</th><th>Exchange</th><th>Close</th><th>VCP score</th><th>Conditions</th><th>Data as of</th><th>Status</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td><a href={`/stocks/${encodeURIComponent(r.symbol)}`} style={{color:"#c6aaff",fontWeight:800}}>{r.company_name||r.symbol}</a><div className="muted mono" style={{fontSize:10,marginTop:4}}>{r.symbol}</div></td><td>{r.exchange}</td><td className="mono">{r.close==null?"—":Number(r.close).toFixed(2)}</td><td className="mono">{r.passed}/10</td><td><div style={{display:"flex",gap:3}}>{Object.values(r.conditions??{}).map((v,i)=><i key={i} title={`Condition ${i+1}: ${v?"PASS":"FAIL"}`} style={{width:9,height:9,borderRadius:3,background:v?"#55d69a":"#f28ba8"}}/>)}</div></td><td className="mono">{r.as_of??"—"}</td><td><span className={`pill ${r.eligible?"pass":"fail"}`}>{r.error?"DATA ERROR":r.eligible?"10/10 MATCH":"NOT QUALIFIED"}</span></td></tr>)}</tbody></table>{!rows.length&&<div className="empty">No stored scan results yet. Configure Supabase and run the scanner to populate this terminal.</div>}</div></section>
+ <footer className="footer">VCP Intelligence is a screening and research tool, not investment advice. Formula matches are not breakout confirmation. Market data and news coverage may be incomplete or inaccurate. Verify exchange filings and source material independently. <span style={{float:"right"}}>POWERED BY DETERMINISTIC RULES + SOURCE-BOUND RESEARCH</span></footer></main>;
+}

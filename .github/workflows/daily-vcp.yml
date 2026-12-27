@@ -1,0 +1,62 @@
+name: VCP Intelligence Daily Scan
+
+on:
+  schedule:
+    # 09:30 Asia/Kolkata. GitHub scheduled starts are best-effort, not hard real-time.
+    - cron: "30 9 * * 1-5"
+      timezone: "Asia/Kolkata"
+  workflow_dispatch:
+    inputs:
+      refresh_universe:
+        description: Refresh exchange universe before scan
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    concurrency:
+      group: vcp-daily-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+      - name: Run scanner
+        id: scanner
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_REPORT_BUCKET: vcp-reports
+          NEWS_RSS_URLS: ${{ vars.NEWS_RSS_URLS }}
+          MIN_UNIVERSE_SIZE: ${{ vars.MIN_UNIVERSE_SIZE || '1000' }}
+          MIN_NSE_SYMBOLS: ${{ vars.MIN_NSE_SYMBOLS || '1000' }}
+          MIN_BSE_SYMBOLS: ${{ vars.MIN_BSE_SYMBOLS || '1000' }}
+          MARKET_HOLIDAYS_FILE: data/market_holidays.csv
+        run: |
+          REFRESH_FLAG=""
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.refresh_universe }}" = "true" ]; then
+            REFRESH_FLAG="--refresh-universe"
+          fi
+          python -m scanner.run $REFRESH_FLAG --universe data/universe.csv --out output
+      - name: Upload reports and execution manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vcp-intelligence-${{ github.run_id }}
+          path: output/
+          if-no-files-found: warn
+          retention-days: 30
