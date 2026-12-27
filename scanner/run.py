@@ -81,25 +81,6 @@ def main():
     for _,raw in universe.iterrows():
         row=raw.to_dict(); ticker=row["yahoo_ticker"].strip()
         try:
-            if not ticker.endswith((".NS",".BO")): raise ValueError("Yahoo ticker must end in .NS or .BO")
-            cache_start=(datetime.fromisoformat(scan_date).date()-timedelta(days=900)).isoformat()
-            cache=load_market_history(row["symbol"],row["exchange"],cache_start)
-            expected=_expected_previous_session(scan_date,row["exchange"],holiday_file)
-            current=not cache.empty and cache.index[-1].date().isoformat()==expected
-            prepared[ticker]={"row":row,"cache":cache,"expected":expected,"current":current}
-            if not current:
-                to_download.append(ticker)
-                if not cache.empty: starts.append((cache.index[-1]-timedelta(days=5)).date().isoformat())
-                else: starts.append(None)
-        except Exception as exc: preflight_failures[ticker]=f"{type(exc).__name__}: {exc}"
-    # A single bounded bulk request per batch is materially more efficient than one HTTP request per symbol.
-    bulk_data={}
-    if to_download:
-        bulk_start=None if any(x is None for x in starts) else min(starts)
-        bulk_data=provider.download_many(to_download,start=bulk_start,batch_size=40)
-    for _,raw in universe.iterrows():
-        row=raw.to_dict(); ticker=row["yahoo_ticker"].strip()
-        try:
             downloaded=bulk_data.get(ticker)
             if downloaded is None: raise RuntimeError("Yahoo bulk download returned no valid OHLCV for this ticker")
             merged=downloaded.frame
