@@ -162,6 +162,30 @@ def _fetch_bse(session: requests.Session) -> tuple[pd.DataFrame, str]:
         result = pd.DataFrame(rows)
         if result.empty:
             raise RuntimeError(f"BSE API and CSV fallback both failed; API error: {api_error}")
+
+        # The community mirror can contain stale/incomplete records. Keep only
+        # well-formed BSE equity identifiers with an Indian equity ISIN and a
+        # populated security group. This is a data-quality gate, not proof that
+        # Yahoo Finance currently has a price history for every retained scrip.
+        before_filter = len(result)
+        result["symbol"] = result["symbol"].astype(str).str.strip()
+        result["isin"] = result["isin"].astype(str).str.strip().str.upper()
+        result["series"] = result["series"].astype(str).str.strip().str.upper()
+        valid_code = result["symbol"].str.fullmatch(r"\\d{6}", na=False)
+        valid_isin = result["isin"].str.fullmatch(r"INE[A-Z0-9]{9}", na=False)
+        valid_group = result["series"].str.len().gt(0)
+        result = result[valid_code & valid_isin & valid_group].copy()
+        result = result.drop_duplicates(subset=["symbol"], keep="first")
+        print(
+            f"BSE CSV quality filter: retained {len(result)}/{before_filter} "
+            "rows with 6-digit scrip code, valid ISIN and security group",
+            flush=True,
+        )
+        if result.empty:
+            raise RuntimeError(
+                "BSE CSV fallback contained no rows passing code/ISIN/group validation; "
+                f"original API error: {api_error}"
+            )
         return result, mirror_url
 
 def refresh_universe(output: str = "data/universe.csv") -> dict:
