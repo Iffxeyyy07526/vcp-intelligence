@@ -255,6 +255,7 @@ class TejBazaarProvider:
         by_exchange = {ex: {sym for e, sym in requested.values() if e == ex} for ex in EXCHANGES}
         pieces: dict[str, list[pd.DataFrame]] = {key: [] for key in requested}
         historical_cutoffs = {}
+        adjustment_factors: dict[str, float] = {}
         for exchange, symbols in by_exchange.items():
             if not symbols:
                 continue
@@ -270,6 +271,9 @@ class TejBazaarProvider:
                 for symbol, group in subset.groupby("symbol"):
                     key = f"{exchange}:{symbol}"
                     if key in pieces:
+                        group = group.sort_values("date")
+                        factor = pd.to_numeric(group.get("adj_factor_cumulative", pd.Series([1.0], index=group.index)), errors="coerce").iloc[-1]
+                        adjustment_factors[key] = float(factor) if pd.notna(factor) else 1.0
                         pieces[key].append(self._to_ohlcv(group, symbol))
                 max_date = hist["date"].max()
                 historical_cutoffs[exchange] = max(max_date, historical_cutoffs.get(exchange, pd.Timestamp.min))
@@ -296,6 +300,12 @@ class TejBazaarProvider:
                             for symbol, group in snap.groupby("symbol"):
                                 key = f"{exchange}:{symbol}"
                                 if key in pieces:
+                                    # Keep recent raw bhavcopy rows on the same
+                                    # adjusted-price basis as the historical file.
+                                    factor = adjustment_factors.get(key, 1.0)
+                                    group = group.copy()
+                                    group["adj_factor_cumulative"] = factor
+                                    group["adj_close"] = pd.to_numeric(group["close"], errors="coerce") * factor
                                     pieces[key].append(self._to_ohlcv(group, symbol))
                         except Exception as exc:
                             print(f"Recent snapshot unavailable {exchange} {day}: {type(exc).__name__}: {exc}", flush=True)
