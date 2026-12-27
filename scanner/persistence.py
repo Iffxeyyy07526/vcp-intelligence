@@ -33,7 +33,7 @@ def save_scan(rows: list[dict], scan_date: str, run_id: str, status: str, summar
           "yahoo_ticker":r["yahoo_ticker"],"company_name":r.get("company_name"),"passed":r.get("passed",0),
           "total":10,"eligible":bool(r.get("eligible")),"close":r.get("close"),"as_of":r.get("as_of"),
           "error":r.get("error"),"conditions":r.get("conditions",{}),"metrics":r.get("metrics",{}),
-          "provider":r.get("provider","yfinance"),"downloaded_at":r.get("downloaded_at")})
+          "provider":r.get("provider","tejhq-hybrid-eod"),"downloaded_at":r.get("downloaded_at")})
     for start in range(0,len(payload),500):
         client.table("vcp_results").upsert(payload[start:start+500],on_conflict="run_id,symbol,exchange").execute()
     result_ids={}; offset=0
@@ -102,7 +102,7 @@ def load_market_history(symbol: str, exchange: str, start_date: str | None = Non
     if not stocks.data: return __import__('pandas').DataFrame()
     stock_id=stocks.data[0]["id"]; rows=[]; offset=0
     while True:
-        query=client.table("ohlcv_daily").select("candle_date,open,high,low,close,volume").eq("stock_id",stock_id).eq("provider","yfinance").order("candle_date")
+        query=client.table("ohlcv_daily").select("candle_date,open,high,low,close,volume").eq("stock_id",stock_id).eq("provider","tejhq-hybrid-eod").order("candle_date")
         if start_date: query=query.gte("candle_date",start_date)
         page=query.range(offset,offset+999).execute().data or []
         rows.extend(page)
@@ -120,11 +120,11 @@ def save_market_history(symbol: str, exchange: str, company_name: str, yahoo_tic
     if client is None: return {"saved":False,"reason":"Supabase credentials not configured"}
     stock=client.table("stocks").upsert({"symbol":symbol,"exchange":exchange,"company_name":company_name,"active":True},on_conflict="symbol,exchange").execute().data[0]
     stock_id=stock["id"]
-    client.table("stock_symbols").upsert({"stock_id":stock_id,"yahoo_ticker":yahoo_ticker,"mapping_source":"Yahoo Finance convention"},on_conflict="yahoo_ticker").execute()
+    client.table("stock_symbols").upsert({"stock_id":stock_id,"yahoo_ticker":yahoo_ticker,"mapping_source":"TejHQ NSE/BSE market key"},on_conflict="yahoo_ticker").execute()
     payload=[]
     daily_frame=frame.loc[frame.index >= pd.Timestamp(daily_since)] if daily_since else frame
     for idx,row in daily_frame.iterrows():
-        payload.append({"stock_id":stock_id,"candle_date":idx.date().isoformat(),"open":float(row.Open),"high":float(row.High),"low":float(row.Low),"close":float(row.Close),"volume":int(row.Volume) if row.Volume==row.Volume else None,"provider":"yfinance"})
+        payload.append({"stock_id":stock_id,"candle_date":idx.date().isoformat(),"open":float(row.Open),"high":float(row.High),"low":float(row.Low),"close":float(row.Close),"volume":int(row.Volume) if row.Volume==row.Volume else None,"provider":"tejhq-hybrid-eod"})
     for start in range(0,len(payload),500):
         client.table("ohlcv_daily").upsert(payload[start:start+500],on_conflict="stock_id,candle_date,provider").execute()
     from scanner.vcp import completed_weekly_from_daily
