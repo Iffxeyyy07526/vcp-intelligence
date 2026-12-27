@@ -133,24 +133,66 @@ def update_scan_status(run_id: str, status: str, summary: dict | None = None):
     if summary is not None: payload["summary"]=summary
     client.table("vcp_scans").update(payload).eq("run_id",run_id).execute()
 
+def _upsert_in_chunks(client, table: str, rows: list[dict], conflict: str, chunk_size: int = 1000, label: str = "rows") -> int:
+    """Idempotently upsert bounded payloads and emit progress after each request."""
+    saved = 0
+    total = len(rows)
+    for start in range(0, total, chunk_size):
+        batch = rows[start:start + chunk_size]
+        last_error = None
+        for attempt in range(3):
+            try:
+                client.table(table).upsert(batch, on_conflict=conflict).execute()
+                last_error = None
+                break
+            except Exception as exc:
+                last_error = exc
+                if attempt < 2:
+                    import time
+                    time.sleep(2 ** attempt)
+        if last_error is not None:
+            raise RuntimeError(
+                f"{table} {label} upsert failed at {start}/{total} after 3 attempts: {last_error}"
+            ) from last_error
+        saved += len(batch)
+        print({
+            "stage": "supabase_history_batch",
+            "table": table,
+            "saved": saved,
+            "total": total,
+        }, flush=True)
+    return saved
+
+
 def save_market_history_batch(records: list[dict]):
-    """Persist many symbols with bounded bulk upserts instead of 3+ requests per ticker."""
+    """Persist history incrementally so a timeout can be safely resumed by upsert."""
     client = _client()
     if client is None:
         return {"saved": False, "reason": "Supabase credentials not configured"}
     from scanner.vcp import completed_weekly_from_daily
 
+    if not records:
+        return {"saved": True, "stocks": 0, "daily_rows": 0, "weekly_rows": 0}
+
     stock_rows = [{
-        "symbol": item["symbol"], "exchange": item["exchange"],
-        "company_name": item["company_name"], "active": True,
+        "symbol": item["symbol"],
+        "exchange": item["exchange"],
+        "company_name": item["company_name"],
+        "active": True,
     } for item in records]
-    stock_response = client.table("stocks").upsert(
-        stock_rows, on_conflict="symbol,exchange"
-    ).select("id,symbol,exchange").execute()
-    stock_ids = {
-        (row["symbol"], row["exchange"]): row["id"]
-        for row in (stock_response.data or [])
-    }
+    stock_ids = {}
+    for start in range(0, len(stock_rows), 100):
+        batch = stock_rows[start:start + 100]
+        response = client.table("stocks").upsert(
+            batch, on_conflict="symbol,exchange"
+        ).select("id,symbol,exchange").execute()
+        for row in response.data or []:
+            stock_ids[(row["symbol"], row["exchange"])] = row["id"]
+        print({
+            "stage": "supabase_stock_upsert",
+            "saved": min(start + len(batch), len(stock_rows)),
+            "total": len(stock_rows),
+        }, flush=True)
     if len(stock_ids) != len(stock_rows):
         raise RuntimeError(
             f"Supabase returned {len(stock_ids)} stock IDs for {len(stock_rows)} stock rows"
@@ -161,44 +203,82 @@ def save_market_history_batch(records: list[dict]):
         "yahoo_ticker": item["yahoo_ticker"],
         "mapping_source": item.get("provider", "TejHQ market data"),
     } for item in records]
-    for start in range(0, len(symbol_rows), 500):
-        client.table("stock_symbols").upsert(
-            symbol_rows[start:start + 500], on_conflict="yahoo_ticker"
-        ).execute()
+    _upsert_in_chunks(
+        client, "stock_symbols", symbol_rows, "yahoo_ticker",
+        chunk_size=250, label="symbol mappings"
+    )
 
-    daily_rows, weekly_rows = [], []
-    for item in records:
+    daily_total = 0
+    weekly_total = 0
+    daily_chunk = []
+    weekly_chunk = []
+    for index, item in enumerate(records, 1):
         stock_id = stock_ids[(item["symbol"], item["exchange"])]
         frame = item["frame"]
+        provider = item.get("provider", "tejhq-hybrid-eod")
         for idx, row in frame.iterrows():
-            daily_rows.append({
-                "stock_id": stock_id, "candle_date": idx.date().isoformat(),
-                "open": float(row.Open), "high": float(row.High),
-                "low": float(row.Low), "close": float(row.Close),
+            daily_chunk.append({
+                "stock_id": stock_id,
+                "candle_date": idx.date().isoformat(),
+                "open": float(row.Open),
+                "high": float(row.High),
+                "low": float(row.Low),
+                "close": float(row.Close),
                 "volume": int(row.Volume) if pd.notna(row.Volume) else None,
-                "provider": item.get("provider", "tejhq-hybrid-eod"),
+                "provider": provider,
             })
+            if len(daily_chunk) >= 1000:
+                daily_total += _upsert_in_chunks(
+                    client, "ohlcv_daily", daily_chunk,
+                    "stock_id,candle_date,provider", chunk_size=1000,
+                    label="daily candles"
+                )
+                daily_chunk = []
+
         weekly = completed_weekly_from_daily(frame, item.get("holiday_dates"))
         for idx, row in weekly.iterrows():
-            weekly_rows.append({
-                "stock_id": stock_id, "week_ending": idx.date().isoformat(),
-                "open": float(row.Open), "high": float(row.High),
-                "low": float(row.Low), "close": float(row.Close),
+            weekly_chunk.append({
+                "stock_id": stock_id,
+                "week_ending": idx.date().isoformat(),
+                "open": float(row.Open),
+                "high": float(row.High),
+                "low": float(row.Low),
+                "close": float(row.Close),
                 "volume": int(row.Volume) if pd.notna(row.Volume) else None,
-                "provider": "yfinance",
+                "provider": provider,
             })
+            if len(weekly_chunk) >= 1000:
+                weekly_total += _upsert_in_chunks(
+                    client, "ohlcv_weekly", weekly_chunk,
+                    "stock_id,week_ending,provider", chunk_size=1000,
+                    label="weekly candles"
+                )
+                weekly_chunk = []
+        if index % 25 == 0 or index == len(records):
+            print({
+                "stage": "supabase_history_symbols_progress",
+                "processed": index,
+                "total": len(records),
+                "daily_rows_flushed": daily_total,
+                "weekly_rows_flushed": weekly_total,
+            }, flush=True)
 
-    for start in range(0, len(daily_rows), 500):
-        client.table("ohlcv_daily").upsert(
-            daily_rows[start:start + 500],
-            on_conflict="stock_id,candle_date,provider"
-        ).execute()
-    for start in range(0, len(weekly_rows), 500):
-        client.table("ohlcv_weekly").upsert(
-            weekly_rows[start:start + 500],
-            on_conflict="stock_id,week_ending,provider"
-        ).execute()
+    if daily_chunk:
+        daily_total += _upsert_in_chunks(
+            client, "ohlcv_daily", daily_chunk,
+            "stock_id,candle_date,provider", chunk_size=1000,
+            label="daily candles"
+        )
+    if weekly_chunk:
+        weekly_total += _upsert_in_chunks(
+            client, "ohlcv_weekly", weekly_chunk,
+            "stock_id,week_ending,provider", chunk_size=1000,
+            label="weekly candles"
+        )
+
     return {
-        "saved": True, "stocks": len(stock_rows),
-        "daily_rows": len(daily_rows), "weekly_rows": len(weekly_rows),
+        "saved": True,
+        "stocks": len(stock_rows),
+        "daily_rows": daily_total,
+        "weekly_rows": weekly_total,
     }
