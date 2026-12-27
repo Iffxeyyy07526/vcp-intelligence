@@ -79,7 +79,7 @@ def main():
     else:
         to_download=[f"{str(r.exchange).upper()}:{str(r.symbol).upper()}" for r in universe.itertuples()]
     download_start=(datetime.fromisoformat(scan_date).date()-timedelta(days=900)).isoformat()
-    print(json.dumps({"stage":"market_data_download_started","tickers":len(to_download),"start":download_start}),flush=True)
+    print(json.dumps({"stage":"market_data_download_started","symbols":len(to_download),"start":download_start,"provider":"tejhq-hybrid-eod"}),flush=True)
     bulk_data=provider.download_many(to_download,start=download_start,batch_size=50)
     exchange_downloads = {}
     for exchange in ("NSE", "BSE"):
@@ -105,9 +105,10 @@ def main():
     history_to_save=[]
     for _,raw in universe.iterrows():
         row=raw.to_dict(); ticker=row["yahoo_ticker"].strip()
+        market_key=str(row.get("market_data_key") or f"{str(row[\"exchange\"]).upper()}:{str(row[\"symbol\"]).upper()}").strip()
         try:
-            downloaded=bulk_data.get(ticker)
-            if downloaded is None: raise RuntimeError("Tej Bazaar bulk dataset returned no valid OHLCV for this exchange/symbol")
+            downloaded=bulk_data.get(market_key)
+            if downloaded is None: raise RuntimeError(f"TejHQ returned no valid OHLCV for {market_key}")
             merged=downloaded.frame
             downloaded_at=downloaded.downloaded_at
             bars=completed_daily_bars(merged,as_of=datetime.fromisoformat(scan_date).date())
@@ -118,7 +119,7 @@ def main():
             exchange_holidays=_exchange_holidays(row["exchange"],holiday_file)
             result=evaluate_vcp(bars,holiday_dates=exchange_holidays)
             if int(result.get("passed",0)) >= 7:
-                history_to_save.append({"symbol":row["symbol"],"exchange":row["exchange"],"company_name":row["company_name"],"yahoo_ticker":ticker,"frame":merged,"holiday_dates":exchange_holidays})
+                history_to_save.append({"symbol":row["symbol"],"exchange":row["exchange"],"company_name":row["company_name"],"yahoo_ticker":ticker,"provider":downloaded.provider,"frame":merged,"holiday_dates":exchange_holidays})
             if result.get("error"): errors.append(f"{ticker}: {result['error']}")
             record={"symbol":row["symbol"],"exchange":row["exchange"],"yahoo_ticker":ticker,"company_name":row["company_name"],**result,"provider":downloaded.provider,"downloaded_at":downloaded_at}
             results.append(record)
