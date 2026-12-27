@@ -115,46 +115,54 @@ def _fetch_nse(session: requests.Session, urls: tuple[str, ...], segment: str) -
 
 
 def _fetch_bse(session: requests.Session) -> tuple[pd.DataFrame, str]:
-    # Prime cookies before calling BSE's public security-list endpoint.
-    session.get("https://www.bseindia.com/", headers=HEADERS, timeout=30)
-    headers = dict(HEADERS)
-    headers.update({"Accept": "application/json, text/plain, */*", "Referer": "https://www.bseindia.com/"})
-    response = session.get(BSE_API_URL, headers=headers, timeout=60)
-    response.raise_for_status()
-    payload = response.json()
-    if not isinstance(payload, list) or not payload:
-        raise ValueError("BSE active-equity endpoint returned an empty or unexpected response")
-
-    frame = pd.DataFrame(payload)
-    code_col = _first_column(frame, ("SCRIP_CD", "SCRIP_CODE", "SCRIPCODE"))
-    name_col = _first_column(frame, ("ISSUER_NAME", "SCRIP_NAME", "SECURITY_NAME", "NAME"))
-    symbol_col = _first_column(frame, ("SCRIP_ID", "SCRIPID", "SYMBOL"), required=False)
-    group_col = _first_column(frame, ("GROUP",), required=False)
-    isin_col = _first_column(frame, ("ISIN_NUMBER", "ISIN"), required=False)
-
-    rows = []
-    for _, row in frame.iterrows():
-        code = re.sub(r"\.0$", "", _clean(row[code_col]))
-        code = "".join(ch for ch in code if ch.isdigit())
-        name = _clean(row[name_col])
-        if not code or not name:
-            continue
-        rows.append({
-            "symbol": code,
-            "exchange": "BSE",
-            "yahoo_ticker": f"{code}.BO",
-            "company_name": name,
-            "series": _clean(row[group_col]) if group_col else "",
-            "isin": _clean(row[isin_col]) if isin_col else "",
-            "segment": "Equity",
-            "source": BSE_API_URL,
-            "exchange_symbol": _clean(row[symbol_col]) if symbol_col else "",
-        })
-    result = pd.DataFrame(rows)
-    if result.empty:
-        raise ValueError("BSE endpoint response contained no usable active equity securities")
-    return result, BSE_API_URL
-
+    # BSE's API is frequently WAF-blocked from hosted CI runners. Try it first,
+    # then use a public CSV mirror as a clearly identified fallback.
+    try:
+        session.get("https://www.bseindia.com/", headers=HEADERS, timeout=15)
+        headers = dict(HEADERS)
+        headers.update({"Accept": "application/json, text/plain, */*", "Referer": "https://www.bseindia.com/"})
+        response = session.get(BSE_API_URL, headers=headers, timeout=20)
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, list) or not payload:
+            raise ValueError("BSE active-equity endpoint returned an empty or unexpected response")
+        frame = pd.DataFrame(payload)
+        code_col = _first_column(frame, ("SCRIP_CD", "SCRIP_CODE", "SCRIPCODE"))
+        name_col = _first_column(frame, ("ISSUER_NAME", "SCRIP_NAME", "SECURITY_NAME", "NAME"))
+        symbol_col = _first_column(frame, ("SCRIP_ID", "SCRIPID", "SYMBOL"), required=False)
+        group_col = _first_column(frame, ("GROUP",), required=False)
+        isin_col = _first_column(frame, ("ISIN_NUMBER", "ISIN"), required=False)
+        rows = []
+        for _, row in frame.iterrows():
+            code = re.sub(r"\.0$", "", _clean(row[code_col]))
+            code = "".join(ch for ch in code if ch.isdigit())
+            name = _clean(row[name_col])
+            if code and name:
+                rows.append({"symbol":code,"exchange":"BSE","yahoo_ticker":f"{code}.BO","company_name":name,"series":_clean(row[group_col]) if group_col else "","isin":_clean(row[isin_col]) if isin_col else "","segment":"Equity","source":BSE_API_URL,"exchange_symbol":_clean(row[symbol_col]) if symbol_col else ""})
+        result = pd.DataFrame(rows)
+        if not result.empty:
+            return result, BSE_API_URL
+        raise ValueError("BSE API returned no usable active equity securities")
+    except Exception as api_error:
+        mirror_url = "https://raw.githubusercontent.com/RuchiTanmay/bseindia/main/bseindia/bse_security_list.csv"
+        print(f"BSE API unavailable ({type(api_error).__name__}); trying CSV fallback", flush=True)
+        frame = _read_csv_url(mirror_url, session)
+        code_col = _first_column(frame, ("security_code", "scrip_code", "code"))
+        name_col = _first_column(frame, ("security_name", "scrip_name", "name"))
+        symbol_col = _first_column(frame, ("symbol", "scrip_id"), required=False)
+        group_col = _first_column(frame, ("security_group", "group"), required=False)
+        isin_col = _first_column(frame, ("isin", "isin_code"), required=False)
+        rows = []
+        for _, row in frame.iterrows():
+            code = re.sub(r"\.0$", "", _clean(row[code_col]))
+            code = "".join(ch for ch in code if ch.isdigit())
+            name = _clean(row[name_col])
+            if code and name:
+                rows.append({"symbol":code,"exchange":"BSE","yahoo_ticker":f"{code}.BO","company_name":name,"series":_clean(row[group_col]) if group_col else "","isin":_clean(row[isin_col]) if isin_col else "","segment":"Equity","source":mirror_url,"exchange_symbol":_clean(row[symbol_col]) if symbol_col else ""})
+        result = pd.DataFrame(rows)
+        if result.empty:
+            raise RuntimeError(f"BSE API and CSV fallback both failed; API error: {api_error}")
+        return result, mirror_url
 
 def refresh_universe(output: str = "data/universe.csv") -> dict:
     """Refresh NSE main-board + SME and BSE active equity listings.
