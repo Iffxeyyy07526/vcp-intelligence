@@ -125,7 +125,7 @@ class TejBazaarProvider:
             if parsed_dates.notna().any() and (parsed_dates.dropna() != pd.Timestamp(day)).any():
                 raise ValueError(f"{exchange} snapshot returned rows outside requested date {day}")
             frame["date"] = parsed_dates.fillna(pd.Timestamp(day))
-        frame["date"] = pd.to_datetime(frame["date"], errors="raise")
+        frame["date"] = pd.Series(pd.to_datetime(frame["date"].tolist(), errors="raise"), index=frame.index).dt.normalize()
         frame["symbol"] = frame["symbol"].astype(str).str.strip().str.upper()
         frame = frame.dropna(subset=["date"])
         frame = frame[frame["symbol"].ne("")]
