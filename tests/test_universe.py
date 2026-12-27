@@ -42,3 +42,27 @@ def test_universe_refresh_reports_partial_source_failure(tmp_path, monkeypatch):
     assert result["bse"] == 1
     assert result["complete"] is False
     assert result["errors"]
+
+
+
+def test_bse_csv_fallback_rejects_malformed_or_unidentified_rows(monkeypatch):
+    class FakeSession:
+        def get(self, *args, **kwargs):
+            raise RuntimeError("BSE API blocked")
+
+    monkeypatch.setattr(
+        universe,
+        "_read_csv_url",
+        lambda *args, **kwargs: pd.DataFrame({
+            "security_code": ["500001", "500002", "ABC003", "500004"],
+            "isin": ["INE001A01036", "not-an-isin", "INE003A01036", "INE004A01036"],
+            "symbol": ["ABC", "BAD", "WRONG", "DEF"],
+            "security_group": ["A", "A", "B", ""],
+            "security_name": ["ABC Limited", "Bad ISIN Limited", "Wrong Code Limited", "No Group Limited"],
+        }),
+    )
+
+    result, source = universe._fetch_bse(FakeSession())
+    assert source.endswith("bse_security_list.csv")
+    assert result["symbol"].tolist() == ["500001"]
+    assert result["yahoo_ticker"].tolist() == ["500001.BO"]
