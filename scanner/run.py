@@ -110,8 +110,9 @@ def main():
             if bars.index[-1].date().isoformat()!=expected:
                 raise ValueError(f"Market data freshness failure: expected last session {expected}, received {bars.index[-1].date()}")
             exchange_holidays=_exchange_holidays(row["exchange"],holiday_file)
-            history_to_save.append({"symbol":row["symbol"],"exchange":row["exchange"],"company_name":row["company_name"],"yahoo_ticker":ticker,"frame":merged,"holiday_dates":exchange_holidays})
             result=evaluate_vcp(bars,holiday_dates=exchange_holidays)
+            if int(result.get("passed",0)) >= 7:
+                history_to_save.append({"symbol":row["symbol"],"exchange":row["exchange"],"company_name":row["company_name"],"yahoo_ticker":ticker,"frame":merged,"holiday_dates":exchange_holidays})
             if result.get("error"): errors.append(f"{ticker}: {result['error']}")
             record={"symbol":row["symbol"],"exchange":row["exchange"],"yahoo_ticker":ticker,"company_name":row["company_name"],**result,"provider":"yfinance","downloaded_at":downloaded_at}
             results.append(record)
@@ -119,6 +120,8 @@ def main():
                 news=fetch_company_news(record["company_name"],record["symbol"])
                 record["research"]=research_company(record["company_name"],record["symbol"],record["exchange"],news)
                 matches.append(record)
+            if len(results) % 100 == 0:
+                print(json.dumps({"stage":"screening_progress","processed":len(results),"total":len(universe),"vcp_matches":len(matches)}),flush=True)
         except Exception as exc:
             record=_failure(row,f"{type(exc).__name__}: {exc}"); results.append(record)
             errors.append(f"{ticker or row['symbol']}: {record['error']}")
